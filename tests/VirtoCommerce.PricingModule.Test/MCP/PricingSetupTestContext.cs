@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using Moq;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.MCP.Core;
+using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
+using VirtoCommerce.PricingModule.Core.Model;
+using VirtoCommerce.PricingModule.Core.Model.Search;
+using VirtoCommerce.PricingModule.Core.Services;
+using VirtoCommerce.PricingModule.Data.MCP;
+using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
+using VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
+using VirtoCommerce.PricingModule.Data.Validators;
+using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
+using VirtoCommerce.StoreModule.Core.Model.Search;
+using VirtoCommerce.StoreModule.Core.Services;
+using static VirtoCommerce.PricingModule.Test.MCP.PricingSetupTestData;
+
+namespace VirtoCommerce.PricingModule.Test.MCP;
+
+// Pricing's setup parts over the test data: the search services page as the platform's do and return copies, the saves
+// and deletes write into the data and are logged, the evaluator answers the storefront's prices the test sets, and the
+// validator is REST's own.
+public static class PricingSetupTestContext
+{
+    // A section is read as Catalog's row reader reads it: the names the agent writes, an unknown field refused.
+    public static readonly JsonSerializerOptions ReadOptions = new(McpSerialization.Options)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
+
+    public static PriceProductSetupPart CreatePart(PricingSetupTestData data)
+    {
+        return new PriceProductSetupPart(CreateStorePricelists(data), CreateEvaluator(data), CreatePriceSearchService(data), CreatePriceService(data),
+            CreatePricelistService(data), CreateAssignmentService(data), new PriceValidator(), new ProductSetupFindings());
+    }
+
+    public static PricingStoreSetupPart CreateStorePart(PricingSetupTestData data)
+    {
+        return new PricingStoreSetupPart(CreateStorePricelists(data), CreatePriceSearchService(data), new StoreSetupFindings());
+    }
+
+    public static StorePricelists CreateStorePricelists(PricingSetupTestData data)
+    {
+        return new StorePricelists(CreateAssignmentSearchService(data), CreateStoreSearchService(data));
+    }
+
+    public static PriceProductSection Read(string json)
+    {
+        return JsonSerializer.Deserialize<PriceProductSection>(json, ReadOptions);
+    }
+
+    public static ProductSetupRow CreateRow(int number, string productId, string sku, string priceJson, bool isNew = false)
+    {
+        var row = new ProductSetupRow
+        {
+            Number = number,
+            Sku = sku,
+            Product = new CatalogProduct { Id = productId, Code = sku, Name = $"Product {sku}", CatalogId = CatalogX },
+            IsNewProduct = isNew,
+        };
+
+        if (priceJson != null)
+        {
+            row.Sections[PriceProductSetupPart.PartName] = Read(priceJson);
+        }
+
+        return row;
+    }
+
+    public static ProductSetupContext CreateContext(PricingSetupTestData data, string storeId = StoreX, params CatalogProduct[] products)
+    {
+        return new ProductSetupContext { Store = data.GetStore(storeId), Products = products.ToList() };
+    }
+
+    private static IPricelistAssignmentSearchService CreateAssignmentSearchService(PricingSetupTestData data)
+    {
+        var service = new Mock<IPricelistAssignmentSearchService>();
+        service
+            .Setup(x => x.SearchAsync(It.IsAny<PricelistAssignmentsSearchCriteria>(), It.IsAny<bool>()))
+            .ReturnsAsync((PricelistAssignmentsSearchCriteria criteria, bool _) =>
+            {
+                var found = data.Assignments
+                    .Where(x => criteria.PriceListIds.IsNullOrEmpty() || criteria.PriceListIds.Contains(x.PricelistId))
+                    .Where(x => criteria.StoreIds.IsNullOrEmpty() || criteria.StoreIds.Contains(x.StoreId))
+                    .Where(x => criteria.CatalogIds.IsNullOrEmpty() || criteria.CatalogIds.Contains(x.CatalogId))
+                    .ToList();
+
+                return new PricelistAssignmentSearchResult
+                {
+                    TotalCount = found.Count,
+                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x =>
+                    {
+                        // As the repository loads an assignment: with its price list.
+                        var copy = (PricelistAssignment)x.Clone();
+                        var pricelist = data.Pricelists.First(p => p.Id == x.PricelistId);
+                        copy.Pricelist = new Pricelist { Id = pricelist.Id, Name = pricelist.Name, Currency = pricelist.Currency };
+                        return copy;
+                    }).ToList(),
+                };
+            });
+
+        return service.Object;
+    }
+
+    private static IStoreSearchService CreateStoreSearchService(PricingSetupTestData data)
+    {
+        var service = new Mock<IStoreSearchService>();
+        service
+            .Setup(x => x.SearchAsync(It.IsAny<StoreSearchCriteria>(), It.IsAny<bool>()))
+            .ReturnsAsync((StoreSearchCriteria criteria, bool _) => new StoreSearchResult
+            {
+                TotalCount = data.Stores.Count,
+                Results = data.Stores.Skip(criteria.Skip).Take(criteria.Take).ToList(),
+            });
+
+        return service.Object;
+    }
+
+    private static IPriceSearchService CreatePriceSearchService(PricingSetupTestData data)
+    {
+        var service = new Mock<IPriceSearchService>();
+        service
+            .Setup(x => x.SearchAsync(It.IsAny<PricesSearchCriteria>(), It.IsAny<bool>()))
+            .ReturnsAsync((PricesSearchCriteria criteria, bool clone) =>
+            {
+                var found = data.Prices
+                    .Where(x => criteria.PriceListIds.IsNullOrEmpty() || criteria.PriceListIds.Contains(x.PricelistId))
+                    .Where(x => criteria.ProductIds.IsNullOrEmpty() || criteria.ProductIds.Contains(x.ProductId))
+                    .ToList();
+
+                return new PriceSearchResult
+                {
+                    TotalCount = found.Count,
+                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => clone ? (Price)x.Clone() : x).ToList(),
+                };
+            });
+
+        return service.Object;
+    }
+
+    private static IPriceService CreatePriceService(PricingSetupTestData data)
+    {
+        var service = new Mock<IPriceService>();
+        service
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Price>>()))
+            .Returns((IList<Price> prices) =>
+            {
+                foreach (var price in prices)
+                {
+                    var stored = (Price)price.Clone();
+                    stored.Id ??= $"price-{data.Prices.Count + 1}";
+                    var index = data.Prices.FindIndex(x => x.Id == stored.Id);
+                    if (index >= 0)
+                    {
+                        data.Prices[index] = stored;
+                    }
+                    else
+                    {
+                        data.Prices.Add(stored);
+                    }
+                }
+
+                data.Writes.Add($"save prices {string.Join(", ", prices.Select(x => $"{x.ProductId} {x.Currency} {x.MinQuantity}"))}");
+                return Task.CompletedTask;
+            });
+        service
+            .Setup(x => x.DeleteAsync(It.IsAny<IList<string>>(), It.IsAny<bool>()))
+            .Returns((IList<string> ids, bool _) =>
+            {
+                data.Prices.RemoveAll(x => ids.Contains(x.Id));
+                data.Writes.Add($"delete prices {string.Join(", ", ids)}");
+                return Task.CompletedTask;
+            });
+
+        return service.Object;
+    }
+
+    private static IPricelistService CreatePricelistService(PricingSetupTestData data)
+    {
+        var service = new Mock<IPricelistService>();
+        service
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Pricelist>>()))
+            .Returns((IList<Pricelist> pricelists) =>
+            {
+                data.Pricelists.AddRange(pricelists.Select(x => (Pricelist)x.Clone()));
+                data.Writes.Add($"save price lists {string.Join(", ", pricelists.Select(x => x.Name))}");
+                return Task.CompletedTask;
+            });
+
+        return service.Object;
+    }
+
+    private static IPricelistAssignmentService CreateAssignmentService(PricingSetupTestData data)
+    {
+        var service = new Mock<IPricelistAssignmentService>();
+        service
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<PricelistAssignment>>()))
+            .Returns((IList<PricelistAssignment> assignments) =>
+            {
+                data.Assignments.AddRange(assignments.Select(x => (PricelistAssignment)x.Clone()));
+                data.Writes.Add($"save assignments {string.Join(", ", assignments.Select(x => $"{x.Name} to {x.StoreId ?? x.CatalogId} priority {x.Priority}"))}");
+                return Task.CompletedTask;
+            });
+
+        return service.Object;
+    }
+
+    private static IPricingEvaluatorService CreateEvaluator(PricingSetupTestData data)
+    {
+        var service = new Mock<IPricingEvaluatorService>();
+        service
+            .Setup(x => x.EvaluateProductPricesAsync(It.IsAny<PriceEvaluationContext>()))
+            .ReturnsAsync((PriceEvaluationContext context) =>
+            {
+                data.EvaluationContexts.Add(context);
+                return data.Evaluated.Where(x => context.ProductIds.Contains(x.ProductId) && x.Currency == context.Currency).ToList();
+            });
+
+        return service.Object;
+    }
+}

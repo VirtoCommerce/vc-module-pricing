@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using VirtoCommerce.MCP.Core.Models;
+using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.PricingModule.Core.Model.Search;
+using VirtoCommerce.PricingModule.Core.Services;
+using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
+using VirtoCommerce.StoreModule.Core.Model;
+using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Security.Permissions;
+
+namespace VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
+
+// Pricing's part of a store's setup, "pricing", a check only: in each store currency, whether a price list without
+// conditions reaches the store (StorePricelists), so every customer gets a price, and whether it holds any price. Critical
+// in the default currency, a warning in another. Pricing registers it with AddStoreSetupPart, with or without the MCP
+// module; its findings show to users with pricing:read granted globally.
+public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearchService priceSearchService, IStoreSetupFindings setupFindings)
+    : IStoreSetupCheck
+{
+    public const string PartName = "pricing";
+
+    public static class FindingIds
+    {
+        public const string NoPriceList = "pricing-no-price-list";
+        public const string PriceListEmpty = "pricing-price-list-empty";
+    }
+
+    public virtual string Name => PartName;
+
+    public virtual string Title => "Pricing";
+
+    // Pricing's permissions cannot be limited to stores.
+    public virtual McpSetupPermissions Permissions
+    {
+        get
+        {
+            var permissions = AbstractTypeFactory<McpSetupPermissions>.TryCreateInstance();
+            permissions.Read = PricingPermissions.Read;
+
+            return permissions;
+        }
+    }
+
+    // Each store currency, or the one the readiness report is asked for.
+    public virtual async Task<IList<McpFinding>> CheckAsync(StoreSetupContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var store = context.Store;
+        var findings = new List<McpFinding>();
+        var now = DateTime.UtcNow;
+
+        foreach (var currency in GetCurrencies(context))
+        {
+            var severity = currency.EqualsIgnoreCase(store.DefaultCurrency) ? McpFindingSeverities.Critical : McpFindingSeverities.Warning;
+            var assignment = await storePricelists.GetBaseAssignmentAsync(store, currency, now);
+
+            if (assignment == null)
+            {
+                findings.Add(CreateNoPriceListFinding(store, currency, severity));
+            }
+            else if (!await HasPricesAsync(assignment.PricelistId))
+            {
+                findings.Add(CreateEmptyFinding(store, assignment.Pricelist?.Name ?? assignment.PricelistId, currency, severity));
+            }
+        }
+
+        return findings;
+    }
+
+    protected virtual IList<string> GetCurrencies(StoreSetupContext context)
+    {
+        var store = context.Store;
+        var currencies = new[] { store.DefaultCurrency }.Concat(store.Currencies ?? []).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        if (string.IsNullOrEmpty(context.Currency))
+        {
+            return currencies;
+        }
+
+        return currencies.Where(x => x.EqualsIgnoreCase(context.Currency)).ToList();
+    }
+
+    protected virtual async Task<bool> HasPricesAsync(string pricelistId)
+    {
+        var criteria = AbstractTypeFactory<PricesSearchCriteria>.TryCreateInstance();
+        criteria.PriceListIds = [pricelistId];
+        criteria.Take = 1;
+
+        return (await priceSearchService.SearchAsync(criteria)).TotalCount > 0;
+    }
+
+    protected virtual McpFinding CreateNoPriceListFinding(Store store, string currency, string severity)
+    {
+        var finding = setupFindings.ForStore(store, PartName, FindingIds.NoPriceList, severity);
+        finding.Title = $"No price list reaches the store in {currency}";
+        finding.Why = $"Customers who shop in {currency} see no prices and cannot buy.";
+        finding.Evidence = $"No price list in {currency} is assigned to the store or to its catalog without conditions, with dates covering " +
+            "today and a priority of 0 or more.";
+        finding.Fix = $"Create a price list in {currency} and assign it to the store or to its catalog without conditions: Pricing > " +
+            "Price lists in the back office. Products saved with a price in this currency get one too.";
+        // Fixed in Pricing, not on the store's screen.
+        finding.Screen = null;
+
+        return finding;
+    }
+
+    protected virtual McpFinding CreateEmptyFinding(Store store, string pricelistName, string currency, string severity)
+    {
+        var finding = setupFindings.ForStore(store, PartName, FindingIds.PriceListEmpty, severity);
+        finding.Title = $"The store's price list in {currency} holds no price";
+        finding.Why = $"Customers who shop in {currency} see no prices and cannot buy.";
+        finding.Evidence = $"The price list '{pricelistName}', which every customer of the store gets in {currency}, holds no price.";
+        finding.Fix = $"Add prices to the price list '{pricelistName}': with the products' prices, or in the back office, Pricing > Price lists.";
+        finding.Screen = null;
+
+        return finding;
+    }
+}

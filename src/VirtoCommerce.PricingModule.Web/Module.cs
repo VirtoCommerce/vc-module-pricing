@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.Core.Events;
+using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CoreModule.Core.Conditions;
 using VirtoCommerce.ExportModule.Core.Services;
 using VirtoCommerce.ExportModule.Data.Extensions;
@@ -36,6 +37,9 @@ using VirtoCommerce.PricingModule.Data.Common;
 using VirtoCommerce.PricingModule.Data.ExportImport;
 using VirtoCommerce.PricingModule.Data.Handlers;
 using VirtoCommerce.PricingModule.Data.Jobs;
+using VirtoCommerce.PricingModule.Data.MCP;
+using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
+using VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
 using VirtoCommerce.PricingModule.Data.MySql;
 using VirtoCommerce.PricingModule.Data.PostgreSql;
 using VirtoCommerce.PricingModule.Data.Repositories;
@@ -43,6 +47,7 @@ using VirtoCommerce.PricingModule.Data.Search;
 using VirtoCommerce.PricingModule.Data.Services;
 using VirtoCommerce.PricingModule.Data.SqlServer;
 using VirtoCommerce.PricingModule.Data.Validators;
+using VirtoCommerce.StoreModule.Core.Extensions;
 
 namespace VirtoCommerce.PricingModule.Web
 {
@@ -101,6 +106,12 @@ namespace VirtoCommerce.PricingModule.Web
             serviceCollection.AddTransient<AbstractValidator<Pricelist>, PriceListValidator>();
             serviceCollection.AddTransient<AbstractValidator<Price>, PriceValidator>();
             serviceCollection.AddTransient<AbstractValidator<ProductPrice>, ProductPriceValidator>();
+
+            // A product's price as a store sells it, and the store's price lists, for the setup that Catalog's product tools and
+            // Store's setup run: registered with or without the MCP module.
+            serviceCollection.AddTransient<StorePricelists>();
+            serviceCollection.AddProductSetupPart<PriceProductSetupPart>();
+            serviceCollection.AddStoreSetupPart<PricingStoreSetupPart>();
             serviceCollection.AddTransient<IMergedPriceSearchService, MergedPriceSearchService>();
             serviceCollection.AddTransient<ModuleConfigurator>();
             serviceCollection.AddTransient<IPricingExportPagedDataSourceFactory, PricingExportPagedDataSourceFactory>();
