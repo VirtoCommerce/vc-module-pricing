@@ -60,4 +60,51 @@ public class PricingStoreSetupPartTests
         var finding = Assert.Single(findings);
         Assert.Equal(("pricing-no-price-list", McpFindingSeverities.Critical), (finding.Id, finding.Severity));
     }
+
+    // The storefront takes a product's price from the first price list that has one (DefaultPricingPriorityFilterPolicy), so
+    // an empty price list without conditions above one with prices leaves the customers their prices.
+    [Fact]
+    public async Task CheckAsync_AnEmptyPriceList_AboveOneWithPrices_FindsNothing()
+    {
+        // Arrange
+        var data = new PricingSetupTestData();
+        data.AddPricelist("special", "USD", "Special USD");
+        data.Assign("special", catalogId: CatalogX, priority: 10);
+        data.AddPricelist("base", "USD", "Base USD");
+        data.Assign("base", catalogId: CatalogX, priority: 1);
+        data.AddPrice("base", "p1", 10);
+
+        // Act
+        var findings = await CreateStorePart(data).CheckAsync(new StoreSetupContext { Store = data.GetStore(StoreX), Currency = "USD" });
+
+        // Assert
+        Assert.Empty(findings.Select(x => $"{x.Id} {x.Severity}"));
+    }
+
+    // With every price list without conditions empty, the finding names the first, which the products' prices go to; the
+    // prices of a list with conditions or of a priority below 0 do not count.
+    [Fact]
+    public async Task CheckAsync_EveryPriceListWithoutConditionsEmpty_NamesTheFirst()
+    {
+        // Arrange
+        var data = new PricingSetupTestData();
+        data.AddPricelist("special", "USD", "Special USD");
+        data.Assign("special", catalogId: CatalogX, priority: 10);
+        data.AddPricelist("base", "USD", "Base USD");
+        data.Assign("base", catalogId: CatalogX, priority: 1);
+        data.AddPricelist("vip", "USD", "VIP USD");
+        data.Assign("vip", storeId: StoreX, priority: 20, conditional: true);
+        data.AddPrice("vip", "p1", 8);
+        data.AddPricelist("never", "USD", "Never USD");
+        data.Assign("never", storeId: StoreX, priority: -1);
+        data.AddPrice("never", "p1", 9);
+
+        // Act
+        var findings = await CreateStorePart(data).CheckAsync(new StoreSetupContext { Store = data.GetStore(StoreX), Currency = "USD" });
+
+        // Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(("pricing-price-list-empty", McpFindingSeverities.Critical), (finding.Id, finding.Severity));
+        Assert.Equal("The price list 'Special USD', which every customer of the store gets in USD, holds no price.", finding.Evidence);
+    }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.PricingModule.Core.Model;
 using VirtoCommerce.PricingModule.Core.Model.Search;
 using VirtoCommerce.PricingModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
@@ -13,9 +14,9 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 namespace VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
 
 // Pricing's part of a store's setup, "pricing", a check only: in each store currency, whether a price list without
-// conditions reaches the store (StorePricelists), so every customer gets a price, and whether it holds any price. Critical
-// in the default currency, a warning in another. Pricing registers it with AddStoreSetupPart, with or without the MCP
-// module; its findings show to users with pricing:read granted globally.
+// conditions reaches the store (StorePricelists), so every customer gets a price, and whether any such list holds a price.
+// Critical in the default currency, a warning in another. Pricing registers it with AddStoreSetupPart, with or without the
+// MCP module; its findings show to users with pricing:read granted globally.
 public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearchService priceSearchService, IStoreSetupFindings setupFindings)
     : IStoreSetupCheck
 {
@@ -43,7 +44,9 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         }
     }
 
-    // Each store currency, or the one the readiness report is asked for.
+    // Each store currency, or the one the readiness report is asked for. The storefront takes a product's price from the list
+    // of the highest priority that holds one (DefaultPricingPriorityFilterPolicy), so an empty base price list is a finding
+    // only when no other price list without conditions holds a price either; the finding names the base one.
     public virtual async Task<IList<McpFinding>> CheckAsync(StoreSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -55,13 +58,14 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         foreach (var currency in GetCurrencies(context))
         {
             var severity = currency.EqualsIgnoreCase(store.DefaultCurrency) ? McpFindingSeverities.Critical : McpFindingSeverities.Warning;
-            var assignment = await storePricelists.GetBaseAssignmentAsync(store, currency, now);
+            var assignments = await storePricelists.GetAssignmentsAsync(store, currency, now);
+            var assignment = storePricelists.GetBaseAssignment(assignments);
 
             if (assignment == null)
             {
                 findings.Add(CreateNoPriceListFinding(store, currency, severity));
             }
-            else if (!await HasPricesAsync(assignment.PricelistId))
+            else if (!await HasPricesAsync(assignments))
             {
                 findings.Add(CreateEmptyFinding(store, assignment.Pricelist?.Name ?? assignment.PricelistId, currency, severity));
             }
@@ -80,6 +84,25 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         }
 
         return currencies.Where(x => x.EqualsIgnoreCase(context.Currency)).ToList();
+    }
+
+    // Whether a price list every customer gets from the assignments (no conditions, priority 0 or more) holds a price.
+    protected virtual async Task<bool> HasPricesAsync(IList<PricelistAssignment> assignments)
+    {
+        var pricelistIds = assignments
+            .Where(x => storePricelists.HasAcceptablePriority(x) && !storePricelists.HasConditions(x))
+            .Select(x => x.PricelistId)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pricelistId in pricelistIds)
+        {
+            if (await HasPricesAsync(pricelistId))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected virtual async Task<bool> HasPricesAsync(string pricelistId)

@@ -17,8 +17,9 @@ namespace VirtoCommerce.PricingModule.Data.MCP;
 // when it names the store or the store's catalog (a virtual store: the virtual catalog), its price list is in the currency
 // and its dates cover the moment. The base one is the first assignment without conditions and with a priority of 0 or
 // more, in the evaluator's order (priority, then name, descending): its prices are what every customer of the store gets,
-// unless a list of a higher priority with conditions has its own price for some of them. Prices of a product's row and the
-// store's readiness rule both use it, so they name the same price list.
+// unless a list of a higher priority with conditions has its own price for some of them; a product it holds no price for
+// gets the price of the next list that reaches the store. Prices of a product's row and the store's readiness rule both
+// use it, so they name the same price list.
 public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchService, IStoreSearchService storeSearchService)
 {
     // Every assignment that reaches the store in the currency at the moment, in the evaluator's order.
