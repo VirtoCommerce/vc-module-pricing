@@ -14,7 +14,8 @@ public class PriceSectionEntry
     // The store's default currency when left out.
     public string Currency { get; set; }
 
-    // The price list the prices go into; left out, the one every customer of the store gets.
+    // The price list the prices go into; left out, the one the storefront takes the product's price from now, or for a
+    // product without one, the one every customer of the store gets (or a new one).
     public string PriceListId { get; set; }
 
     public decimal? List

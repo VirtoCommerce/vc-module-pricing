@@ -11,7 +11,6 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
-using VirtoCommerce.PricingModule.Core.Model;
 using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 using Xunit;
 using static VirtoCommerce.PricingModule.Test.MCP.PricingSetupTestContext;
@@ -25,6 +24,9 @@ namespace VirtoCommerce.PricingModule.Test.MCP;
 public class PriceProductSetupPartTests
 {
     private const string Base = "base-usd";
+    private const string BaseEur = "base-eur";
+    private const string Clearance = "clearance";
+    private const string Dealer = "dealer";
 
     // The shape Catalog's row reader repeats when a row's price cannot be read.
     [Fact]
@@ -35,7 +37,8 @@ public class PriceProductSetupPartTests
 
         // Assert
         Assert.StartsWith("The product's prices in the store, in its default currency: { \"list\": 24.00, \"sale\": 21.00, \"tiers\"", description);
-        Assert.Contains("price_list_id", description);
+        Assert.Contains("Without price_list_id, the prices go into the price list the storefront takes the product's price from now; for a " +
+            "product without one, into the price list every customer of the store gets, or a new one.", description);
     }
 
     [Fact]
@@ -79,8 +82,8 @@ public class PriceProductSetupPartTests
         Assert.Equal("""[{"list":24},{"currency":"EUR","list":22}]""", two);
     }
 
-    // A product's state: per store currency, the base price list's prices without dates; a currency without a base list
-    // and a product without prices are left out.
+    // A product's state: per store currency, the prices without dates of the price list the storefront takes its price from,
+    // here the base one; a currency without one and a product without prices are left out.
     [Fact]
     public async Task GetStatesAsync_TheBaseListsPricesWithoutDates_InTheSectionsShape()
     {
@@ -101,25 +104,206 @@ public class PriceProductSetupPartTests
         Assert.Equal([(25, 19m), (100, 17.5m)], entry.Tiers.Select(x => (x.Quantity, x.List)));
     }
 
-    // The state sent back in a row changes nothing.
+    // The state sent back in a row changes nothing: of a product priced in the base list, and of one priced only in a lower
+    // list.
     [Fact]
     public async Task PlanAsync_TheProductsStateSentBack_ChangesNothing()
     {
         // Arrange
-        var data = CreateData();
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
         data.AddPrice(Base, "p1", 24, 21);
         data.AddPrice(Base, "p1", 19, quantity: 25);
+        data.AddPrice(Clearance, "p2", 30, 27);
+        data.AddPrice(Clearance, "p2", 28, quantity: 10);
         var part = CreatePart(data);
-        var state = (await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"))))["p1"];
-        var row = CreateRow(1, "p1", "X-1", JsonSerializer.Serialize(state, McpSerialization.Options));
+        var states = await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"), Product("p2")));
+        var rows = new[]
+        {
+            CreateRow(1, "p1", "X-1", JsonSerializer.Serialize(states["p1"], McpSerialization.Options)),
+            CreateRow(2, "p2", "X-2", JsonSerializer.Serialize(states["p2"], McpSerialization.Options)),
+        };
 
         // Act
-        var plan = Assert.Single(await part.PlanAsync(CreateContext(data), [row]));
+        var plans = await part.PlanAsync(CreateContext(data), rows);
 
         // Assert
-        Assert.Empty(plan.Changes);
-        Assert.Empty(plan.Errors);
-        Assert.Null(plan.RequiredPermissions);
+        Assert.Equal(2, plans.Count);
+        Assert.All(plans, x =>
+        {
+            Assert.Empty(x.Changes);
+            Assert.Empty(x.Errors);
+            Assert.Null(x.RequiredPermissions);
+        });
+    }
+
+    // The state names the price list the storefront takes the product's price from: of a product the base list holds no
+    // price for, the lower list that holds one, with its prices without dates.
+    [Fact]
+    public async Task GetStatesAsync_AProductPricedOnlyInALowerList_ShowsThatListsPrices()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPrice(Clearance, "p1", 24, 21);
+        data.AddPrice(Clearance, "p1", 19, quantity: 25);
+        data.AddPrice(Base, "p2", 30);
+
+        // Act
+        var states = await CreatePart(data).GetStatesAsync(CreateContext(data, StoreX, Product("p1"), Product("p2")));
+
+        // Assert
+        var entry = Assert.Single(Assert.IsType<PriceProductSection>(states["p1"]).Prices);
+        Assert.Equal(("USD", Clearance, 24m, 21m), (entry.Currency, entry.PriceListId, entry.List, entry.Sale));
+        Assert.Equal([(25, 19m)], entry.Tiers.Select(x => (x.Quantity, x.List)));
+        Assert.Equal(Base, Assert.Single(Assert.IsType<PriceProductSection>(states["p2"]).Prices).PriceListId);
+    }
+
+    // A row naming no price list changes the price the storefront shows, in the list it takes it from: of a product priced
+    // only in a lower list, the preview starts from that list's price, list null removes the price there, and the quantity
+    // prices that list keeps without a price for quantity 1 are warned of. The list is resolved as a named one: the preview
+    // says how far it reaches and that a list of a higher priority holds prices.
+    [Fact]
+    public async Task PlanAsync_AProductPricedOnlyInALowerList_ChangesItsPriceThere()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        var changed = data.AddPrice(Clearance, "p1", 24, 21);
+        var removed = data.AddPrice(Clearance, "p2", 30);
+        data.AddPrice(Clearance, "p2", 28, quantity: 10);
+        var rows = new[]
+        {
+            CreateRow(1, "p1", "X-1", """{ "list": 26 }"""),
+            CreateRow(2, "p2", "X-2", """{ "list": null }"""),
+        };
+
+        // Act
+        var plans = (await CreatePart(data).PlanAsync(CreateContext(data), rows)).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.All(plans, x => Assert.Empty(x.Errors));
+        Assert.Equal(["price.USD.list: 24 -> 26"], Changes(plans[0]));
+        var saved = Assert.Single(plans[0].SavedPrices);
+        Assert.Equal((changed.Id, Clearance, 26m, 21m), (saved.Id, saved.PricelistId, saved.List, saved.Sale));
+        Assert.Contains("Prices in USD go into the price list 'Clearance USD', assigned to the store: it reaches this store only.", plans[0].Warnings);
+        Assert.Contains("1 price list without conditions and a higher priority gives every customer of the store its prices in USD for the products " +
+            "it holds.", plans[0].Warnings);
+        Assert.Equal(["price.USD.list: 30 -> "], Changes(plans[1]));
+        Assert.Equal(removed.Id, Assert.Single(plans[1].DeletedPrices).Id);
+        Assert.Contains("SKU 'X-2' has quantity prices in USD but no price for quantity 1, the storefront's base price.", plans[1].Warnings);
+    }
+
+    // Of price lists of the same priority, the storefront takes the cheaper price: the state and a row naming no price list
+    // take the list that holds it, though another list is the base one.
+    [Fact]
+    public async Task PlanAsync_OfListsOfTheSamePriority_TheOneWithTheCheaperPriceIsTheTarget()
+    {
+        // Arrange
+        var data = CreateData();
+        // The base list's priority, with an assignment name after the base list's in the evaluator's order (name, descending):
+        // 'Base USD' stays the base list.
+        data.AddPricelist(Dealer, "USD", "Dealer USD");
+        data.Assign(Dealer, catalogId: CatalogX, name: "A dealer");
+        data.AddPrice(Base, "p1", 24);
+        var cheaper = data.AddPrice(Dealer, "p1", 22);
+        var part = CreatePart(data);
+
+        // Act
+        var state = Assert.IsType<PriceProductSection>((await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"))))["p1"]);
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [CreateRow(1, "p1", "X-1", """{ "list": 21 }""")])));
+
+        // Assert
+        var entry = Assert.Single(state.Prices);
+        Assert.Equal((Dealer, 22m), (entry.PriceListId, entry.List));
+        Assert.Equal(["price.USD.list: 22 -> 21"], Changes(plan));
+        Assert.Equal((cheaper.Id, Dealer), (Assert.Single(plan.SavedPrices).Id, plan.SavedPrices[0].PricelistId));
+    }
+
+    // The storefront takes a product's price from the list of the highest priority that holds one, though a lower list is
+    // cheaper: a product the base list holds a price for changes there, and one only a lower list holds changes in that list.
+    // The lists are found with one evaluation per currency for the call.
+    [Fact]
+    public async Task PlanAsync_AProductInTheBaseListAndALowerOne_ChangesInTheBaseList()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        var inBase = data.AddPrice(Base, "p1", 24);
+        data.AddPrice(Clearance, "p1", 20);
+        var inClearance = data.AddPrice(Clearance, "p2", 30);
+        var rows = new[]
+        {
+            CreateRow(1, "p1", "X-1", """{ "list": 25 }"""),
+            CreateRow(2, "p2", "X-2", """{ "list": 25 }"""),
+        };
+
+        // Act
+        var plans = (await CreatePart(data).PlanAsync(CreateContext(data), rows)).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.Equal(["price.USD.list: 24 -> 25"], Changes(plans[0]));
+        Assert.Equal((inBase.Id, Base), (Assert.Single(plans[0].SavedPrices).Id, plans[0].SavedPrices[0].PricelistId));
+        Assert.Equal(["price.USD.list: 30 -> 25"], Changes(plans[1]));
+        Assert.Equal((inClearance.Id, Clearance), (Assert.Single(plans[1].SavedPrices).Id, plans[1].SavedPrices[0].PricelistId));
+        Assert.Equal(["p1", "p2"], Assert.Single(data.EvaluationContexts).ProductIds);
+    }
+
+    // The storefront gives a variation without prices its main product's price, which is not the variation's own: the
+    // variation has no state, and a row naming no price list gives it prices in the base list, while its main product's
+    // change in the lower list that holds them.
+    [Fact]
+    public async Task GetStatesAsync_And_PlanAsync_AVariationWithOnlyItsMainProductsPrice_TakesTheBaseList()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPrice(Clearance, "main", 30);
+        data.MainProductIds["v1"] = "main";
+        var part = CreatePart(data);
+        var rows = new[]
+        {
+            CreateRow(1, "main", "MAIN", """{ "list": 31 }"""),
+            CreateRow(2, "v1", "V-1", """{ "list": 29 }"""),
+        };
+
+        // Act
+        var states = await part.GetStatesAsync(CreateContext(data, StoreX, Product("main"), Product("v1")));
+        var plans = (await part.PlanAsync(CreateContext(data), rows)).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.Equal(Clearance, Assert.Single(Assert.IsType<PriceProductSection>(states["main"]).Prices).PriceListId);
+        Assert.False(states.ContainsKey("v1"));
+        Assert.Equal(["price.USD.list: 30 -> 31"], Changes(plans[0]));
+        Assert.Equal(["price.USD.list:  -> 29"], Changes(plans[1]));
+        Assert.Equal((Base, "v1"), (Assert.Single(plans[1].SavedPrices).PricelistId, plans[1].SavedPrices[0].ProductId));
+    }
+
+    // A new product has no price the storefront takes: its prices go into the base list, while an existing product's prices
+    // of the same call go into the lower list the storefront takes that product's price from.
+    [Fact]
+    public async Task PlanAsync_ANewProduct_GetsItsPricesInTheBaseList_BesideAProductPricedInALowerList()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPrice(Clearance, "p1", 24);
+        var rows = new[]
+        {
+            CreateRow(1, "p1", "X-1", """{ "list": 25 }"""),
+            CreateRow(2, "p-new", "NEW-1", """{ "list": 10 }""", isNew: true),
+        };
+
+        // Act
+        var plans = (await CreatePart(data).PlanAsync(CreateContext(data), rows)).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.Equal(["price.USD.list: 24 -> 25"], Changes(plans[0]));
+        Assert.Equal(Clearance, Assert.Single(plans[0].SavedPrices).PricelistId);
+        Assert.Equal(["price.USD.list:  -> 10"], Changes(plans[1]));
+        Assert.Equal(Base, Assert.Single(plans[1].SavedPrices).PricelistId);
+        Assert.Contains("Prices in USD go into the price list 'Base USD', assigned to the store's catalog: it reaches this store and 1 other store.",
+            plans[1].Warnings);
     }
 
     // A new product gets list, sale and its quantity prices in the base price list, and the plan says how far they reach.
@@ -517,18 +701,24 @@ public class PriceProductSetupPartTests
     {
         // Arrange
         var data = CreateData();
-        // A quantity price comes first: the base price is the one for quantity 1.
-        Evaluate(data, "ok", "USD", 9, sale: 0, quantity: 10);
-        Evaluate(data, "ok", "USD", 10);
-        Evaluate(data, "ok", "EUR", 9);
-        Evaluate(data, "zero", "USD", 0);
-        Evaluate(data, "zero", "EUR", 9);
-        Evaluate(data, "sale", "USD", 10, sale: 0);
-        Evaluate(data, "sale", "EUR", 9);
-        Evaluate(data, "no-eur", "USD", 10);
-        Evaluate(data, "unindexed", "USD", 10);
-        Evaluate(data, "unindexed", "EUR", 9);
-        var context = CreateContext(data, StoreX, Product("ok"), Product("none"), Product("zero"), Product("sale"), Product("no-eur"), Product("unindexed"));
+        data.AddPricelist(BaseEur, "EUR", "Base EUR");
+        data.Assign(BaseEur, catalogId: CatalogX);
+        // The base price is the one for quantity 1: a quantity price's sale of 0 is no finding, and quantity prices alone are
+        // no price.
+        data.AddPrice(Base, "ok", 9, sale: 0, quantity: 10);
+        data.AddPrice(Base, "ok", 10);
+        data.AddPrice(BaseEur, "ok", 9);
+        data.AddPrice(Base, "tiers", 9, quantity: 10);
+        data.AddPrice(BaseEur, "tiers", 9);
+        data.AddPrice(Base, "zero", 0);
+        data.AddPrice(BaseEur, "zero", 9);
+        data.AddPrice(Base, "sale", 10, sale: 0);
+        data.AddPrice(BaseEur, "sale", 9);
+        data.AddPrice(Base, "no-eur", 10);
+        data.AddPrice(Base, "unindexed", 10);
+        data.AddPrice(BaseEur, "unindexed", 9);
+        var context = CreateContext(data, StoreX, Product("ok"), Product("tiers"), Product("none"), Product("zero"), Product("sale"), Product("no-eur"),
+            Product("unindexed"));
         context.Index = new Dictionary<string, ProductIndexState>
         {
             ["ok"] = new() { IsIndexed = true, PriceCurrencies = ["USD", "EUR"] },
@@ -544,6 +734,8 @@ public class PriceProductSetupPartTests
         // Assert
         var byProduct = findings.GroupBy(x => x.ObjectId).ToDictionary(x => x.Key, x => x.Select(f => $"{f.Id} {f.Severity}").ToList());
         Assert.False(byProduct.ContainsKey("ok"));
+        Assert.Equal(["price-missing critical"], byProduct["tiers"]);
+        Assert.Equal("No price list the store's customers get in USD holds a price of it for quantity 1.", findings.Single(x => x.ObjectId == "tiers").Evidence);
         Assert.Equal(["price-missing critical", "price-missing-in-currency warning"], byProduct["none"]);
         Assert.Equal(["price-missing critical"], byProduct["zero"]);
         Assert.Equal(["price-sale-zero critical"], byProduct["sale"]);
@@ -557,23 +749,26 @@ public class PriceProductSetupPartTests
         Assert.All(data.EvaluationContexts, x => Assert.Equal((StoreX, CatalogX, true), (x.StoreId, x.CatalogId, x.CertainDate > DateTime.UtcNow.AddMinutes(-1))));
     }
 
-    private static PricingSetupTestData CreateData()
+    private static PricingSetupTestData CreateData(int basePriority = 0)
     {
         var data = new PricingSetupTestData();
         data.AddPricelist(Base, "USD", "Base USD");
-        data.Assign(Base, catalogId: CatalogX);
+        data.Assign(Base, catalogId: CatalogX, priority: basePriority);
 
         return data;
+    }
+
+    // 'Clearance USD', assigned to the store X only, without conditions and with priority 0: a lower list than 'Base USD' when
+    // the base list's priority is above 0.
+    private static void AddClearance(PricingSetupTestData data)
+    {
+        data.AddPricelist(Clearance, "USD", "Clearance USD");
+        data.Assign(Clearance, storeId: StoreX);
     }
 
     private static CatalogProduct Product(string id)
     {
         return new CatalogProduct { Id = id, Code = id.ToUpperInvariant(), Name = $"Product {id}", CatalogId = CatalogX };
-    }
-
-    private static void Evaluate(PricingSetupTestData data, string productId, string currency, decimal list, decimal? sale = null, int quantity = 1)
-    {
-        data.Evaluated.Add(new Price { ProductId = productId, Currency = currency, List = list, Sale = sale, MinQuantity = quantity });
     }
 
     private static List<string> Changes(McpSetupPartPlan plan)

@@ -13,11 +13,13 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 
-// The price section of product rows, planned and applied. Each currency's prices go into the price list every customer
-// of the store gets, or the one the row names, which must reach the store in that currency, or a new one assigned to the
-// store only. In it, a price is the product's price for a quantity without dates: list and sale are the price for
-// quantity 1, and tiers the complete list of prices from larger quantities on. Prices are matched by quantity and updated
-// in place, so a row sent again changes nothing and no quantity gets a second price. Dated prices are left as they are.
+// The price section of product rows, planned and applied. Each currency's prices go into the price list the row names,
+// which must reach the store in that currency; without one, into the price list the storefront takes the product's price
+// from now; for a product without one (a new product, or one without a price of its own), into the price list every
+// customer of the store gets, or a new one assigned to the store only. In it, a price is the product's price for a
+// quantity without dates: list and sale are the price for quantity 1, and tiers the complete list of prices from larger
+// quantities on. Prices are matched by quantity and updated in place, so a row sent again changes nothing and no quantity
+// gets a second price. Dated prices are left as they are.
 public partial class PriceProductSetupPart
 {
     // One plan per row, without side effects; an error refuses its row only.
@@ -28,8 +30,7 @@ public partial class PriceProductSetupPart
 
         var now = DateTime.UtcNow;
         var plans = rows.Select(_ => AbstractTypeFactory<PricePartPlan>.TryCreateInstance()).ToList();
-        var targets = new Dictionary<string, PriceTarget>(StringComparer.OrdinalIgnoreCase);
-        var entries = new List<(int Row, PriceSectionEntry Entry, string Currency, PriceTarget Target)>();
+        var read = new List<(int Row, PriceSectionEntry Entry, string Currency)>();
 
         for (var i = 0; i < rows.Count; i++)
         {
@@ -48,9 +49,11 @@ public partial class PriceProductSetupPart
 
             foreach (var (entry, currency) in rowEntries)
             {
-                entries.Add((i, entry, currency, await GetTargetAsync(context.Store, currency, entry.PriceListId, now, targets)));
+                read.Add((i, entry, currency));
             }
         }
+
+        var entries = await GetTargetsAsync(context.Store, rows, read, now);
 
         // The current prices of every existing product in every existing price list of the call, in one search.
         var pricelistIds = entries.Where(x => x.Target.Error == null && !x.Target.IsNew).Select(x => x.Target.Pricelist.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -136,7 +139,38 @@ public partial class PriceProductSetupPart
         return result;
     }
 
-    // The target of a currency and a named price list, resolved once per call.
+    // Each entry's target: the price list the entry names; else the one the storefront takes the product's price from in the
+    // currency now (GetEffectivePricelistIdsAsync, one evaluation per currency for the call's existing products), resolved as
+    // a named one; else, for a new product or one without a price of its own, the base one or a new one (ResolveTargetAsync).
+    protected virtual async Task<IList<(int Row, PriceSectionEntry Entry, string Currency, PriceTarget Target)>> GetTargetsAsync(Store store,
+        IList<ProductSetupRow> rows, IList<(int Row, PriceSectionEntry Entry, string Currency)> entries, DateTime now)
+    {
+        var unnamed = entries.Where(x => string.IsNullOrWhiteSpace(x.Entry.PriceListId) && !rows[x.Row].IsNewProduct).ToList();
+        var effective = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var currency in unnamed.Select(x => x.Currency).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var productIds = unnamed.Where(x => x.Currency.EqualsIgnoreCase(currency)).Select(x => rows[x.Row].Product.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            foreach (var (productId, pricelistId) in await GetEffectivePricelistIdsAsync(store, currency, productIds, now))
+            {
+                effective[$"{currency}|{productId}"] = pricelistId;
+            }
+        }
+
+        var targets = new Dictionary<string, PriceTarget>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<(int Row, PriceSectionEntry Entry, string Currency, PriceTarget Target)>();
+
+        foreach (var (row, entry, currency) in entries)
+        {
+            var pricelistId = entry.PriceListId.WhiteSpaceToNull() ?? effective.GetValueOrDefault($"{currency}|{rows[row].Product.Id}");
+            result.Add((row, entry, currency, await GetTargetAsync(store, currency, pricelistId, now, targets)));
+        }
+
+        return result;
+    }
+
+    // The target of a currency and a price list, named or the storefront's, resolved once per call.
     protected virtual async Task<PriceTarget> GetTargetAsync(Store store, string currency, string pricelistId, DateTime now, IDictionary<string, PriceTarget> targets)
     {
         var id = pricelistId.WhiteSpaceToNull()?.Trim();
@@ -151,9 +185,9 @@ public partial class PriceProductSetupPart
         return target;
     }
 
-    // The price list a currency's prices go into: the one the row names, which must reach the store in that currency with a
-    // priority the storefront takes prices from; with none named, the base one every customer of the store gets, else a new
-    // one assigned to the store.
+    // The price list a currency's prices go into: the one given (GetTargetsAsync), which must reach the store in that currency
+    // with a priority the storefront takes prices from; with none given, the base one every customer of the store gets, else
+    // a new one assigned to the store.
     protected virtual async Task<PriceTarget> ResolveTargetAsync(Store store, string currency, string pricelistId, DateTime now)
     {
         var target = AbstractTypeFactory<PriceTarget>.TryCreateInstance();

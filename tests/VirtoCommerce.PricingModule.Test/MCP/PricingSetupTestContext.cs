@@ -16,6 +16,7 @@ using VirtoCommerce.PricingModule.Core.Services;
 using VirtoCommerce.PricingModule.Data.MCP;
 using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 using VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
+using VirtoCommerce.PricingModule.Data.Services;
 using VirtoCommerce.PricingModule.Data.Validators;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.Model.Search;
@@ -25,8 +26,8 @@ using static VirtoCommerce.PricingModule.Test.MCP.PricingSetupTestData;
 namespace VirtoCommerce.PricingModule.Test.MCP;
 
 // Pricing's setup parts over the test data: the search services page as the platform's do and return copies, the saves
-// and deletes write into the data and are logged, the evaluator answers the storefront's prices the test sets, and the
-// validator is REST's own.
+// and deletes write into the data and are logged, the evaluator prices the products from the data as the storefront does,
+// and the validator is REST's own.
 public static class PricingSetupTestContext
 {
     // A section is read as Catalog's row reader reads it: the names the agent writes, an unknown field refused.
@@ -215,6 +216,7 @@ public static class PricingSetupTestContext
         return service.Object;
     }
 
+    // The storefront's prices, as PricingEvaluatorService gives them from the data; each context it is asked with is logged.
     private static IPricingEvaluatorService CreateEvaluator(PricingSetupTestData data)
     {
         var service = new Mock<IPricingEvaluatorService>();
@@ -223,9 +225,61 @@ public static class PricingSetupTestContext
             .ReturnsAsync((PriceEvaluationContext context) =>
             {
                 data.EvaluationContexts.Add(context);
-                return data.Evaluated.Where(x => context.ProductIds.Contains(x.ProductId) && x.Currency == context.Currency).ToList();
+                return Evaluate(data, context);
             });
 
         return service.Object;
+    }
+
+    // As PricingEvaluatorService: the price lists whose assignments reach the store or its catalog in the currency, with dates
+    // covering the moment and conditions the context meets, each once with the priority of its first such assignment; their
+    // prices of the products with dates covering the moment, of which Pricing's own DefaultPricingPriorityFilterPolicy keeps,
+    // per quantity, the price of the highest priority, then the cheaper one; and for a variation without prices, its main
+    // product's, without an id (PostProcessPrices).
+    private static List<Price> Evaluate(PricingSetupTestData data, PriceEvaluationContext context)
+    {
+        var now = context.CertainDate ?? DateTime.UtcNow;
+
+        context.Pricelists = data.Assignments
+            .Where(x => (context.StoreId != null && x.StoreId == context.StoreId) || (context.CatalogId != null && x.CatalogId == context.CatalogId))
+            .Where(x => data.Pricelists.First(p => p.Id == x.PricelistId).Currency == context.Currency)
+            .Where(x => (x.StartDate == null || now >= x.StartDate) && (x.EndDate == null || x.EndDate >= now))
+            .Where(x => x.DynamicExpression?.IsSatisfiedBy(context) != false)
+            .DistinctBy(x => x.PricelistId)
+            .OrderByDescending(x => x.Priority)
+            .ThenByDescending(x => x.Name)
+            .Select(x => new Pricelist { Id = x.PricelistId, Currency = context.Currency, Priority = x.Priority })
+            .ToList();
+        context.PricelistIds = context.Pricelists.Select(x => x.Id).ToList();
+
+        var prices = data.Prices
+            .Where(x => context.ProductIds.Contains(x.ProductId) && context.PricelistIds.Contains(x.PricelistId))
+            .Where(x => context.Quantity >= x.MinQuantity || context.Quantity == 0)
+            .Where(x => (x.StartDate == null || x.StartDate <= now) && (x.EndDate == null || x.EndDate > now))
+            .Select(x => x.CloneTyped())
+            .ToList();
+        var result = new DefaultPricingPriorityFilterPolicy().FilterPrices(prices, context).ToList();
+
+        var variationIds = context.ProductIds.Except(result.Select(x => x.ProductId)).Where(data.MainProductIds.ContainsKey).ToList();
+        if (variationIds.Count == 0)
+        {
+            return result;
+        }
+
+        var mainContext = context.CloneTyped();
+        mainContext.ProductIds = variationIds.Select(x => data.MainProductIds[x]).Distinct().ToList();
+
+        foreach (var price in Evaluate(data, mainContext))
+        {
+            foreach (var variationId in variationIds.Where(x => data.MainProductIds[x] == price.ProductId))
+            {
+                var inherited = price.CloneTyped();
+                inherited.Id = null;
+                inherited.ProductId = variationId;
+                result.Add(inherited);
+            }
+        }
+
+        return result;
     }
 }

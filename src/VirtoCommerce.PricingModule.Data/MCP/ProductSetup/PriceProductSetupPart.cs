@@ -17,12 +17,13 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 
-// Pricing's part of a product as a store sells it, "price": per store currency, the product's prices in the price list
-// every customer of the store gets (StorePricelists), list and sale for quantity 1 and the prices from larger quantities
-// on. Its check mirrors how the storefront prices a product: X-Catalog evaluates the store's price lists for the currency
-// now (IPricingEvaluatorService), and the cart refuses a product without a list price above 0 or with a sale price of 0.
-// Pricing cannot call those modules, which depend on it, so each rule is a protected virtual method. Pricing registers the
-// part with AddProductSetupPart, with or without the MCP module.
+// Pricing's part of a product as a store sells it, "price": per store currency, the product's prices in the price list the
+// storefront takes its price from now (GetEffectivePricelistIdsAsync), list and sale for quantity 1 and the prices from
+// larger quantities on; a product without a price of its own gets them in the price list every customer of the store gets
+// (StorePricelists). Its check mirrors how the storefront prices a product: X-Catalog evaluates the store's price lists for
+// the currency now (IPricingEvaluatorService), and the cart refuses a product without a list price above 0 or with a sale
+// price of 0. Pricing cannot call those modules, which depend on it, so each rule is a protected virtual method. Pricing
+// registers the part with AddProductSetupPart, with or without the MCP module.
 public partial class PriceProductSetupPart(
     StorePricelists storePricelists,
     IPricingEvaluatorService pricingEvaluator,
@@ -71,8 +72,9 @@ public partial class PriceProductSetupPart(
 
     public virtual Type SectionType => typeof(PriceProductSection);
 
-    // Each product's prices in the store, in the section's shape: per store currency, the base price list's prices without
-    // dates. Sent back in a row, they change nothing.
+    // Each product's prices in the store, in the section's shape: per store currency, the prices without dates of the price
+    // list the storefront takes the product's price from (GetEffectivePricelistIdsAsync), which the entry names. A currency
+    // in which the product has no price of its own is left out. Sent back in a row, they change nothing.
     public virtual async Task<IDictionary<string, object>> GetStatesAsync(ProductSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -86,29 +88,31 @@ public partial class PriceProductSetupPart(
         }
 
         var now = DateTime.UtcNow;
-        var bases = new List<(string Currency, PricelistAssignment Assignment)>();
+        var effective = new List<(string Currency, IDictionary<string, string> PricelistIds)>();
 
         foreach (var currency in GetStoreCurrencies(context.Store))
         {
-            var assignment = await storePricelists.GetBaseAssignmentAsync(context.Store, currency, now);
-            if (assignment != null)
-            {
-                bases.Add((currency, assignment));
-            }
+            effective.Add((currency, await GetEffectivePricelistIdsAsync(context.Store, currency, productIds, now)));
         }
 
-        var prices = await GetUndatedPricesAsync(bases.Select(x => x.Assignment.PricelistId).ToList(), productIds, clone: false);
+        var pricelistIds = effective.SelectMany(x => x.PricelistIds.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var prices = await GetUndatedPricesAsync(pricelistIds, productIds, clone: false);
 
         foreach (var productId in productIds)
         {
             var section = AbstractTypeFactory<PriceProductSection>.TryCreateInstance();
 
-            foreach (var (currency, assignment) in bases)
+            foreach (var (currency, productPricelistIds) in effective)
             {
-                var productPrices = prices.Where(x => x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(assignment.PricelistId)).ToList();
+                if (!productPricelistIds.TryGetValue(productId, out var pricelistId))
+                {
+                    continue;
+                }
+
+                var productPrices = prices.Where(x => x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(pricelistId)).ToList();
                 if (productPrices.Count > 0)
                 {
-                    section.Prices.Add(CreateStateEntry(currency, assignment.PricelistId, productPrices));
+                    section.Prices.Add(CreateStateEntry(currency, pricelistId, productPrices));
                 }
             }
 
@@ -236,7 +240,8 @@ public partial class PriceProductSetupPart(
     }
 
     // Each product's price for quantity 1 in the currency, as the storefront evaluates it for a customer of no customer
-    // group: the store's and its catalog's price lists now, the highest priority first.
+    // group: from the store's and its catalog's price lists now, the one of the highest priority that holds a price, of
+    // lists of the same priority the cheaper price.
     protected virtual async Task<IDictionary<string, Price>> EvaluateBasePricesAsync(Store store, string currency, IList<string> productIds, DateTime now)
     {
         var context = AbstractTypeFactory<PriceEvaluationContext>.TryCreateInstance();
@@ -252,6 +257,19 @@ public partial class PriceProductSetupPart(
             .Where(x => x.MinQuantity <= 1)
             .DistinctBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
+    }
+
+    // The price list the storefront takes each product's price from in the currency now: the list of its price for quantity
+    // 1 (EvaluateBasePricesAsync), by product id. Only a price of the product's own counts: the evaluator gives a variation
+    // without prices its main product's, without an id, and the main product's list is not the variation's. A product
+    // without a price of its own is left out.
+    protected virtual async Task<IDictionary<string, string>> GetEffectivePricelistIdsAsync(Store store, string currency, IList<string> productIds, DateTime now)
+    {
+        var prices = await EvaluateBasePricesAsync(store, currency, productIds, now);
+
+        return prices.Values
+            .Where(x => !string.IsNullOrEmpty(x.Id))
+            .ToDictionary(x => x.ProductId, x => x.PricelistId, StringComparer.OrdinalIgnoreCase);
     }
 
     protected virtual bool HasListPrice(IDictionary<string, Price> prices, string productId)

@@ -37,9 +37,10 @@ public class PricingSetupTestData
     // Every write the services were asked for, in order: "save prices p1 USD 1", "delete prices price-2".
     public List<string> Writes { get; } = [];
 
-    // The storefront's prices, as the evaluator gives them, and the contexts it was asked with.
-    public List<Price> Evaluated { get; } = [];
+    // The catalog's variations: a variation's main product by the variation's id, for the prices the evaluator inherits.
+    public Dictionary<string, string> MainProductIds { get; } = [];
 
+    // The contexts the evaluator was asked with, in order.
     public List<PriceEvaluationContext> EvaluationContexts { get; } = [];
 
     public Store GetStore(string id)

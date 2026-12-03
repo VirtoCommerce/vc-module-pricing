@@ -18,8 +18,8 @@ namespace VirtoCommerce.PricingModule.Data.MCP;
 // and its dates cover the moment. The base one is the first assignment without conditions and with a priority of 0 or
 // more, in the evaluator's order (priority, then name, descending): its prices are what every customer of the store gets,
 // unless a list of a higher priority with conditions has its own price for some of them; a product it holds no price for
-// gets the price of the next list that reaches the store. Prices of a product's row and the store's readiness rule both
-// use it, so they name the same price list.
+// gets the price of the next list that reaches the store. The store's readiness rule names it, and a product's row puts
+// its prices into it when the product has no price of its own the storefront takes (PriceProductSetupPart).
 public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchService, IStoreSearchService storeSearchService)
 {
     // Every assignment that reaches the store in the currency at the moment, in the evaluator's order.
@@ -43,13 +43,8 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
             .ToList();
     }
 
-    // The base assignment, with its price list; null when no assignment without conditions reaches the store in the currency.
-    public virtual async Task<PricelistAssignment> GetBaseAssignmentAsync(Store store, string currency, DateTime now)
-    {
-        return GetBaseAssignment(await GetAssignmentsAsync(store, currency, now));
-    }
-
-    // The first assignment without conditions and with a priority of 0 or more, of assignments in the evaluator's order.
+    // The first assignment without conditions and with a priority of 0 or more, of assignments in the evaluator's order; null
+    // when none reaches the store in the currency.
     public virtual PricelistAssignment GetBaseAssignment(IEnumerable<PricelistAssignment> assignments)
     {
         return assignments.FirstOrDefault(x => HasAcceptablePriority(x) && !HasConditions(x));
