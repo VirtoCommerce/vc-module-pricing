@@ -171,6 +171,32 @@ public class PriceProductSetupPartTests
         Assert.Empty(plans[2].SavedPrices);
     }
 
+    // PriceSearchService caches a search's result whole, so a later search returns the same price objects, whatever clone
+    // asks. Planned again, as the approved run plans the rows of the dry run, the change is found again, and the stored
+    // prices keep their values until the change is applied.
+    [Fact]
+    public async Task PlanAsync_PlannedAgain_FindsTheSameChange_WhenTheSearchReturnsTheStoredPrices()
+    {
+        // Arrange
+        var data = CreateData();
+        data.SearchReturnsStoredPrices = true;
+        data.AddPrice(Base, "p1", 24, 21);
+        data.AddPrice(Base, "p1", 20, quantity: 10);
+        var part = CreatePart(data);
+        const string json = """{ "list": 26, "tiers": [ { "quantity": 10, "list": 18 } ] }""";
+
+        // Act
+        var dryRun = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [CreateRow(1, "p1", "X-1", json)])));
+        var approvedRun = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [CreateRow(1, "p1", "X-1", json)])));
+
+        // Assert
+        string[] changes = ["price.USD.list: 24 -> 26", "price.USD.tiers: 10: 20.00 -> 10: 18.00"];
+        Assert.Equal(changes, Changes(dryRun));
+        Assert.Equal(changes, Changes(approvedRun));
+        Assert.Equal(2, approvedRun.SavedPrices.Count);
+        Assert.Equal([(1, 24m), (10, 20m)], data.Prices.OrderBy(x => x.MinQuantity).Select(x => (x.MinQuantity, x.List)));
+    }
+
     // The tiers are the complete list of quantity prices: matched by quantity, a new quantity added, a left-out one removed;
     // applied, each quantity keeps one price.
     [Fact]

@@ -137,7 +137,7 @@ public static class PricingSetupTestContext
                 return new PriceSearchResult
                 {
                     TotalCount = found.Count,
-                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => clone ? x.CloneTyped() : x).ToList(),
+                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => clone && !data.SearchReturnsStoredPrices ? x.CloneTyped() : x).ToList(),
                 };
             });
 

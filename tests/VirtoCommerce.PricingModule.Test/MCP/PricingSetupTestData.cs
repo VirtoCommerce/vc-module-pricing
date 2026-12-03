@@ -31,6 +31,9 @@ public class PricingSetupTestData
 
     public List<Price> Prices { get; } = [];
 
+    // As Pricing's PriceSearchService answers from its cache: the stored price objects themselves, whatever clone asks.
+    public bool SearchReturnsStoredPrices { get; set; }
+
     // Every write the services were asked for, in order: "save prices p1 USD 1", "delete prices price-2".
     public List<string> Writes { get; } = [];
 

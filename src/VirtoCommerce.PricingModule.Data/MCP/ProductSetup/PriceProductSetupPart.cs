@@ -277,7 +277,10 @@ public partial class PriceProductSetupPart(
 
         var prices = await priceSearchService.SearchAllAsync(criteria, clone);
 
-        return prices.Where(x => x.StartDate == null && x.EndDate == null).ToList();
+        // PriceSearchService keeps a search's whole result in its cache and answers a repeated search with the same price
+        // objects, whatever clone asks. A plan changes the prices it gets, so with clone it gets copies: otherwise the dry run
+        // would leave its planned values in the cache, and the approved run would find nothing to change.
+        return prices.Where(x => x.StartDate == null && x.EndDate == null).Select(x => clone ? x.CloneTyped() : x).ToList();
     }
 
     protected virtual PriceSectionEntry CreateStateEntry(string currency, string pricelistId, IList<Price> prices)
