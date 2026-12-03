@@ -183,12 +183,12 @@ const bladeToolbar = ref<IBladeToolbar[]>([
     permissions: "pricing:delete",
     disabled: computed(() => !selection.value.length),
     async clickHandler() {
-      if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_ASSIGNMENTS", { count: selection.value.length })))) return;
-      await closeChildren();
-      if (activeItemId.value) return; // the open record kept its unsaved edits: nothing deleted
-      await (await client()).deleteAssignments(selection.value.map((x) => x.id!));
-      selection.value = [];
-      await reload();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_ASSIGNMENTS", { count: selection.value.length })))) return;
+        await (await client()).deleteAssignments(selection.value.map((x) => x.id!));
+        selection.value = [];
+        await reload();
+      });
     },
   },
   {
@@ -198,17 +198,17 @@ const bladeToolbar = ref<IBladeToolbar[]>([
     permissions: "pricing:delete",
     disabled: computed(() => !totalCount.value),
     async clickHandler() {
-      const count = totalCount.value;
-      if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_ALL_ASSIGNMENTS", { count })))) return;
-      await closeChildren();
-      if (activeItemId.value) return; // the open record kept its unsaved edits: nothing deleted
-      // the server deletes one search page (default take 20): ask for the whole confirmed count
-      await (await client()).deleteFilteredAssignments(
-        undefined, filters.value.catalogIds, filters.value.storeIds, priceListIds.value, undefined, undefined, undefined, undefined, searchValue.value || undefined,
-        undefined, undefined, undefined, undefined, 0, count,
-      );
-      selection.value = [];
-      await reload();
+      await closeChildren(async () => {
+        const count = totalCount.value;
+        if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_ALL_ASSIGNMENTS", { count })))) return;
+        // the server deletes one search page (default take 20): ask for the whole confirmed count
+        await (await client()).deleteFilteredAssignments(
+          undefined, filters.value.catalogIds, filters.value.storeIds, priceListIds.value, undefined, undefined, undefined, undefined, searchValue.value || undefined,
+          undefined, undefined, undefined, undefined, 0, count,
+        );
+        selection.value = [];
+        await reload();
+      });
     },
   },
   {
