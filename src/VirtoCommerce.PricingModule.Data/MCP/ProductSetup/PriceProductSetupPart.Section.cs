@@ -62,7 +62,7 @@ public partial class PriceProductSetupPart
             PlanEntry(rows[row], plans[row], entry, currency, target, prices);
         }
 
-        return plans.Cast<McpSetupPartPlan>().ToList();
+        return [.. plans];
     }
 
     // Saves the plans: a new price list and its assignment once, then the prices, then removes the prices the rows took
@@ -113,7 +113,7 @@ public partial class PriceProductSetupPart
                 continue;
             }
 
-            var named = string.IsNullOrWhiteSpace(entry.Currency) ? null : entry.Currency.Trim();
+            var named = entry.Currency.WhiteSpaceToNull()?.Trim();
             var currency = named == null ? storeCurrencies.FirstOrDefault() : storeCurrencies.FirstOrDefault(x => x.EqualsIgnoreCase(named));
 
             if (currency == null)
@@ -139,7 +139,7 @@ public partial class PriceProductSetupPart
     // The target of a currency and a named price list, resolved once per call.
     protected virtual async Task<PriceTarget> GetTargetAsync(Store store, string currency, string pricelistId, DateTime now, IDictionary<string, PriceTarget> targets)
     {
-        var id = string.IsNullOrWhiteSpace(pricelistId) ? null : pricelistId.Trim();
+        var id = pricelistId.WhiteSpaceToNull()?.Trim();
         var key = $"{currency}|{id}";
 
         if (!targets.TryGetValue(key, out var target))
@@ -151,8 +151,8 @@ public partial class PriceProductSetupPart
         return target;
     }
 
-    // The price list a currency's prices go into: the one the row names when one of its assignments reaches the store in
-    // that currency; else the base one every customer of the store gets; else a new one assigned to the store.
+    // The price list a currency's prices go into: the one the row names, which must reach the store in that currency; with
+    // none named, the base one every customer of the store gets, else a new one assigned to the store.
     protected virtual async Task<PriceTarget> ResolveTargetAsync(Store store, string currency, string pricelistId, DateTime now)
     {
         var target = AbstractTypeFactory<PriceTarget>.TryCreateInstance();
@@ -217,7 +217,6 @@ public partial class PriceProductSetupPart
 
         target.Pricelist = pricelist;
         target.NewAssignment = assignment;
-        target.IsNew = true;
         target.Warnings.Add($"Creates the price list '{pricelist.Name}' and assigns it to the store '{storeName}' only, so the other stores of " +
             "its catalog are not affected.");
     }
@@ -279,10 +278,7 @@ public partial class PriceProductSetupPart
             plan.AddChange($"price.{currency}.price_list", null, $"{target.Pricelist.Name} (new)");
         }
 
-        foreach (var warning in target.Warnings.Where(x => !plan.Warnings.Contains(x)))
-        {
-            plan.Warnings.Add(warning);
-        }
+        plan.Warnings.AddDistinct([.. target.Warnings]);
     }
 
     // List and sale, the price for quantity 1: a field left out keeps its value, sale null removes the sale price, and list
@@ -393,9 +389,8 @@ public partial class PriceProductSetupPart
             planned.Add(price);
         }
 
-        var removed = current.Where(x => tiers.All(t => t.Quantity != x.MinQuantity)).ToList();
-        changed.ForEach(plan.SavedPrices.Add);
-        removed.ForEach(plan.DeletedPrices.Add);
+        plan.SavedPrices.AddRange(changed);
+        plan.DeletedPrices.AddRange(current.Where(x => tiers.All(t => t.Quantity != x.MinQuantity)));
         plan.AddChange($"price.{currency}.tiers", before, FormatTiers(planned));
     }
 

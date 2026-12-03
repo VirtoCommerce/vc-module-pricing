@@ -62,11 +62,8 @@ public class PriceProductSetupPartTests
     [InlineData("\"24\"")]
     public void Section_AnUnknownFieldOrAnotherShape_IsRefused(string json)
     {
-        // Act
-        var exception = Record.Exception(() => Read(json));
-
-        // Assert
-        Assert.IsAssignableFrom<JsonException>(exception);
+        // Act & Assert
+        Assert.ThrowsAny<JsonException>(() => Read(json));
     }
 
     // One currency is written as an object, several as a list, without the notes of which fields a row named.

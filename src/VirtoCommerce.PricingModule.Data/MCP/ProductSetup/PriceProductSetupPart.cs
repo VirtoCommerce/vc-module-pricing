@@ -36,6 +36,9 @@ public partial class PriceProductSetupPart(
 {
     public const string PartName = "price";
 
+    // The prices one search page reads: the criteria's default of 20 would cost a page of queries per 20 prices.
+    private const int SearchPageSize = 1000;
+
     public static class FindingIds
     {
         public const string Missing = "price-missing";
@@ -91,7 +94,7 @@ public partial class PriceProductSetupPart(
             }
         }
 
-        var prices = await GetUndatedPricesAsync(bases.Select(x => x.Assignment.PricelistId).Distinct().ToList(), productIds, clone: false);
+        var prices = await GetUndatedPricesAsync(bases.Select(x => x.Assignment.PricelistId).ToList(), productIds, clone: false);
 
         foreach (var productId in productIds)
         {
@@ -215,7 +218,7 @@ public partial class PriceProductSetupPart(
     protected virtual McpFinding CheckIndex(ProductSetupContext context, CatalogProduct product, string currency, Price price)
     {
         if (!(price?.List > 0) || context.Index == null || !context.Index.TryGetValue(product.Id, out var state) || !state.IsIndexed ||
-            state.PriceCurrencies.Any(x => x.EqualsIgnoreCase(currency)))
+            state.PriceCurrencies.ContainsIgnoreCase(currency))
         {
             return null;
         }
@@ -244,8 +247,8 @@ public partial class PriceProductSetupPart(
 
         return prices
             .Where(x => x.MinQuantity <= 1)
-            .GroupBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
+            .DistinctBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
     }
 
     protected virtual bool HasListPrice(IDictionary<string, Price> prices, string productId)
@@ -256,11 +259,7 @@ public partial class PriceProductSetupPart(
     // The store's default currency first, then its other currencies.
     protected virtual IList<string> GetStoreCurrencies(Store store)
     {
-        return new[] { store.DefaultCurrency }
-            .Concat(store.Currencies ?? [])
-            .Where(x => !string.IsNullOrEmpty(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return storePricelists.GetCurrencies(store);
     }
 
     // The prices of the products in the price lists, without dates: dated prices are left as they are.
@@ -274,6 +273,7 @@ public partial class PriceProductSetupPart(
         var criteria = AbstractTypeFactory<PricesSearchCriteria>.TryCreateInstance();
         criteria.PriceListIds = pricelistIds;
         criteria.ProductIds = productIds;
+        criteria.Take = SearchPageSize;
 
         var prices = await priceSearchService.SearchAllAsync(criteria, clone);
 
@@ -295,9 +295,9 @@ public partial class PriceProductSetupPart(
 
         var tiers = prices
             .Where(x => x.MinQuantity > 1)
-            .GroupBy(x => x.MinQuantity)
-            .OrderBy(x => x.Key)
-            .Select(x => CreateTier(x.First()))
+            .DistinctBy(x => x.MinQuantity)
+            .OrderBy(x => x.MinQuantity)
+            .Select(CreateTier)
             .ToList();
 
         if (tiers.Count > 0)

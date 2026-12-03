@@ -31,7 +31,7 @@ public class PricingSetupTestData
 
     public List<Price> Prices { get; } = [];
 
-    // Every write the services were asked for, in order: "save prices X-100", "delete prices 3".
+    // Every write the services were asked for, in order: "save prices p1 USD 1", "delete prices price-2".
     public List<string> Writes { get; } = [];
 
     // The storefront's prices, as the evaluator gives them, and the contexts it was asked with.

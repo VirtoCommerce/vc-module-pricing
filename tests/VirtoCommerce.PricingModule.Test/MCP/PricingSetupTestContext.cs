@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -30,7 +29,7 @@ namespace VirtoCommerce.PricingModule.Test.MCP;
 public static class PricingSetupTestContext
 {
     // A section is read as Catalog's row reader reads it: the names the agent writes, an unknown field refused.
-    public static readonly JsonSerializerOptions ReadOptions = new(McpSerialization.Options)
+    private static readonly JsonSerializerOptions ReadOptions = new(McpSerialization.Options)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
@@ -98,7 +97,7 @@ public static class PricingSetupTestContext
                     Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x =>
                     {
                         // As the repository loads an assignment: with its price list.
-                        var copy = (PricelistAssignment)x.Clone();
+                        var copy = x.CloneTyped();
                         var pricelist = data.Pricelists.First(p => p.Id == x.PricelistId);
                         copy.Pricelist = new Pricelist { Id = pricelist.Id, Name = pricelist.Name, Currency = pricelist.Currency };
                         return copy;
@@ -138,7 +137,7 @@ public static class PricingSetupTestContext
                 return new PriceSearchResult
                 {
                     TotalCount = found.Count,
-                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => clone ? (Price)x.Clone() : x).ToList(),
+                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => clone ? x.CloneTyped() : x).ToList(),
                 };
             });
 
@@ -154,7 +153,7 @@ public static class PricingSetupTestContext
             {
                 foreach (var price in prices)
                 {
-                    var stored = (Price)price.Clone();
+                    var stored = price.CloneTyped();
                     stored.Id ??= $"price-{data.Prices.Count + 1}";
                     var index = data.Prices.FindIndex(x => x.Id == stored.Id);
                     if (index >= 0)
@@ -189,7 +188,7 @@ public static class PricingSetupTestContext
             .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Pricelist>>()))
             .Returns((IList<Pricelist> pricelists) =>
             {
-                data.Pricelists.AddRange(pricelists.Select(x => (Pricelist)x.Clone()));
+                data.Pricelists.AddRange(pricelists.Select(x => x.CloneTyped()));
                 data.Writes.Add($"save price lists {string.Join(", ", pricelists.Select(x => x.Name))}");
                 return Task.CompletedTask;
             });
@@ -204,7 +203,7 @@ public static class PricingSetupTestContext
             .Setup(x => x.SaveChangesAsync(It.IsAny<IList<PricelistAssignment>>()))
             .Returns((IList<PricelistAssignment> assignments) =>
             {
-                data.Assignments.AddRange(assignments.Select(x => (PricelistAssignment)x.Clone()));
+                data.Assignments.AddRange(assignments.Select(x => x.CloneTyped()));
                 data.Writes.Add($"save assignments {string.Join(", ", assignments.Select(x => $"{x.Name} to {x.StoreId ?? x.CatalogId} priority {x.Priority}"))}");
                 return Task.CompletedTask;
             });

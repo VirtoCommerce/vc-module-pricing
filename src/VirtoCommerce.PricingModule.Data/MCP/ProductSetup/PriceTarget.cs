@@ -14,7 +14,7 @@ public class PriceTarget
     // The existing assignment that reaches the store; null for a new price list.
     public PricelistAssignment Assignment { get; set; }
 
-    public bool IsNew { get; set; }
+    public bool IsNew => NewAssignment != null;
 
     // A new price list's assignment to the store.
     public PricelistAssignment NewAssignment { get; set; }

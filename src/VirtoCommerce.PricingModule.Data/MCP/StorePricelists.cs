@@ -79,6 +79,16 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
         return storeIds.Count;
     }
 
+    // The store's currencies, the default one first, each once.
+    public virtual IList<string> GetCurrencies(Store store)
+    {
+        return new[] { store.DefaultCurrency }
+            .Concat(store.Currencies ?? [])
+            .Where(x => !string.IsNullOrEmpty(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     // A condition tree holds conditions when a node below it is not a block: the blocks only group the conditions.
     protected virtual bool HasConditions(IConditionTree tree)
     {
