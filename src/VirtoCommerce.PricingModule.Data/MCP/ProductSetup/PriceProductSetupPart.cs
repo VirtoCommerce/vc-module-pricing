@@ -224,8 +224,7 @@ public partial class PriceProductSetupPart(
     // until the index updates. A product missing from the index is the product part's finding.
     protected virtual McpFinding CheckIndex(ProductSetupContext context, CatalogProduct product, string currency, Price price)
     {
-        if (!(price?.List > 0) || context.Index == null || !context.Index.TryGetValue(product.Id, out var state) || !state.IsIndexed ||
-            state.PriceCurrencies.ContainsIgnoreCase(currency))
+        if (!(price?.List > 0) || !IsIndexedWithoutPrice(context, product, currency))
         {
             return null;
         }
@@ -237,6 +236,13 @@ public partial class PriceProductSetupPart(
         finding.Fix = "Wait for the search index to update, or rebuild the product index on the Search index screen.";
 
         return finding;
+    }
+
+    // Whether the product's document in the search index holds no price in the currency: false for a product the context has
+    // no index state of, or one not in the index.
+    protected virtual bool IsIndexedWithoutPrice(ProductSetupContext context, CatalogProduct product, string currency)
+    {
+        return context.Index != null && context.Index.TryGetValue(product.Id, out var state) && state.IsIndexed && !state.PriceCurrencies.ContainsIgnoreCase(currency);
     }
 
     // Each product's price for quantity 1 in the currency, as the storefront evaluates it for a customer of no customer

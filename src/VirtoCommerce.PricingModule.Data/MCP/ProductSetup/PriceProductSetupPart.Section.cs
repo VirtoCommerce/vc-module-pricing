@@ -308,6 +308,8 @@ public partial class PriceProductSetupPart
         return $"Prices in {target.Currency} go into the price list '{target.Pricelist.Name}', {assignedTo}: {reach}.";
     }
 
+    // One entry of a row in its target price list: the price for quantity 1, then the tiers; an entry that changes prices
+    // without an error takes what follows from that (CompleteEntryPlan).
     protected virtual void PlanEntry(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> allPrices)
     {
         if (target.Error != null)
@@ -316,9 +318,7 @@ public partial class PriceProductSetupPart
             return;
         }
 
-        var prices = row.IsNewProduct || target.IsNew
-            ? []
-            : allPrices.Where(x => x.ProductId.EqualsIgnoreCase(row.Product.Id) && x.PricelistId.EqualsIgnoreCase(target.Pricelist.Id)).ToList();
+        var prices = GetCurrentPrices(row, target, allPrices);
         var changes = plan.Changes.Count;
         var errors = plan.Errors.Count;
 
@@ -334,6 +334,21 @@ public partial class PriceProductSetupPart
             return;
         }
 
+        CompleteEntryPlan(row, plan, currency, target, prices);
+    }
+
+    // The product's current prices in the target price list, of the call's prices: none for a new product or a new price list.
+    protected virtual IList<Price> GetCurrentPrices(ProductSetupRow row, PriceTarget target, IList<Price> allPrices)
+    {
+        return row.IsNewProduct || target.IsNew
+            ? []
+            : allPrices.Where(x => x.ProductId.EqualsIgnoreCase(row.Product.Id) && x.PricelistId.EqualsIgnoreCase(target.Pricelist.Id)).ToList();
+    }
+
+    // What follows from an entry that changes prices: the warning of quantity prices left without a price for quantity 1, the
+    // permissions, the new price list with its assignment, and how far the prices reach.
+    protected virtual void CompleteEntryPlan(ProductSetupRow row, PricePartPlan plan, string currency, PriceTarget target, IList<Price> prices)
+    {
         if (HasTierPrices(plan, prices, row.Product.Id, target.Pricelist.Id) && !HasBasePrice(plan, prices, row.Product.Id, target.Pricelist.Id))
         {
             plan.Warnings.Add($"SKU '{row.Sku}' has quantity prices in {currency} but no price for quantity 1, the storefront's base price.");
@@ -372,17 +387,7 @@ public partial class PriceProductSetupPart
 
         if (entry.HasList && entry.List == null)
         {
-            if (entry.Sale != null)
-            {
-                plan.Errors.Add($"list: null removes the price in {currency}, so it takes no sale price.");
-            }
-            else if (current != null)
-            {
-                plan.DeletedPrices.Add(current);
-                plan.AddChange($"price.{currency}.list", current.List, null);
-                plan.AddChange($"price.{currency}.sale", current.Sale, null);
-            }
-
+            PlanBasePriceRemoval(plan, entry, currency, current);
             return;
         }
 
@@ -392,6 +397,27 @@ public partial class PriceProductSetupPart
             return;
         }
 
+        PlanBasePriceChange(row, plan, entry, currency, target, current);
+    }
+
+    // list null: the current price for quantity 1 is removed, and the entry takes no sale price.
+    protected virtual void PlanBasePriceRemoval(PricePartPlan plan, PriceSectionEntry entry, string currency, Price current)
+    {
+        if (entry.Sale != null)
+        {
+            plan.Errors.Add($"list: null removes the price in {currency}, so it takes no sale price.");
+        }
+        else if (current != null)
+        {
+            plan.DeletedPrices.Add(current);
+            plan.AddChange($"price.{currency}.list", current.List, null);
+            plan.AddChange($"price.{currency}.sale", current.Sale, null);
+        }
+    }
+
+    // The entry's list and sale on the current price for quantity 1, or on a new one: saved when valid and changed.
+    protected virtual void PlanBasePriceChange(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, Price current)
+    {
         var price = current ?? CreatePrice(row, target, 1);
         var (list, sale) = (current?.List, current?.Sale);
 
