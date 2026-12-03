@@ -35,7 +35,7 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
         }
 
         return assignments
-            .DistinctBy(x => x.Id)
+            .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
             .Where(x => string.Equals(x.Pricelist?.Currency, currency, StringComparison.Ordinal) && IsWithinDates(x, now))
             .OrderByDescending(x => x.Priority)
             .ThenByDescending(x => x.Name)
@@ -51,7 +51,13 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
     // The first assignment without conditions and with a priority of 0 or more, of assignments in the evaluator's order.
     public virtual PricelistAssignment GetBaseAssignment(IEnumerable<PricelistAssignment> assignments)
     {
-        return assignments.FirstOrDefault(x => x.Priority >= 0 && !HasConditions(x));
+        return assignments.FirstOrDefault(x => HasAcceptablePriority(x) && !HasConditions(x));
+    }
+
+    // The storefront takes no price from an assignment of a priority below 0 (DefaultPricingPriorityFilterPolicy).
+    public virtual bool HasAcceptablePriority(PricelistAssignment assignment)
+    {
+        return assignment.Priority >= 0;
     }
 
     // An assignment saved without conditions loads with an empty tree, which the evaluator counts as met by every customer.

@@ -234,6 +234,41 @@ public class PriceProductSetupPartTests
         Assert.Empty(repeated.DeletedPrices);
     }
 
+    // A quantity has one price: of two prices for a quantity the tiers keep, the first the search returns is the tier's and
+    // the other is deleted. The product's state sent back plans that deletion once; applied, a repeat plans nothing.
+    [Fact]
+    public async Task PlanAsync_And_ApplyAsync_ASecondPriceForAQuantityTheTiersKeep_IsDeleted()
+    {
+        // Arrange
+        var data = CreateData();
+        data.AddPrice(Base, "p1", 24);
+        data.AddPrice(Base, "p1", 19, quantity: 25);
+        data.AddPrice(Base, "p1", 18, quantity: 25);
+        var part = CreatePart(data);
+        var state = Assert.IsType<PriceProductSection>((await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"))))["p1"]);
+        var json = JsonSerializer.Serialize(state, McpSerialization.Options);
+        var row = CreateRow(1, "p1", "X-1", json);
+
+        // Act
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [row])));
+        row.Plans[PriceProductSetupPart.PartName] = plan;
+        await part.ApplyAsync(CreateContext(data), [row]);
+        var repeat = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [CreateRow(1, "p1", "X-1", json)])));
+
+        // Assert
+        // The search returns the price of 18 first: the state shows it, and the plan keeps it.
+        var tier = Assert.Single(Assert.Single(state.Prices).Tiers);
+        Assert.Equal((25, 18m), (tier.Quantity, tier.List));
+        Assert.Equal("price-2", Assert.Single(plan.DeletedPrices).Id);
+        Assert.Empty(plan.SavedPrices);
+        Assert.Equal(["price.USD.tiers: 25: 18.00, 25: 19.00 -> 25: 18.00"], Changes(plan));
+        Assert.Equal(["delete prices price-2"], data.Writes);
+        Assert.Equal([(1, 24m), (25, 18m)], data.Prices.OrderBy(x => x.MinQuantity).Select(x => (x.MinQuantity, x.List)));
+        Assert.Empty(repeat.Changes);
+        Assert.Empty(repeat.SavedPrices);
+        Assert.Empty(repeat.DeletedPrices);
+    }
+
     // What a price cannot be refuses its row, with the reason.
     [Theory]
     [InlineData("""{ "tiers": [ { "quantity": 1, "list": 5 } ] }""", "Each quantity price in USD names a quantity above 1")]
@@ -261,7 +296,8 @@ public class PriceProductSetupPartTests
         Assert.Empty(plan.SavedPrices);
     }
 
-    // A price list the row names is taken when it reaches the store in the currency, whatever its priority or conditions.
+    // A price list the row names is taken when it reaches the store in the currency with a priority of 0 or more, whatever its
+    // conditions.
     [Fact]
     public async Task PlanAsync_APriceListTheRowNames_IsTakenWhenItReachesTheStore()
     {
@@ -281,6 +317,60 @@ public class PriceProductSetupPartTests
         Assert.Contains("Prices in USD go into the price list 'VIP USD', assigned to the store: it reaches this store and 1 other store.", plan.Warnings);
         // The list's own conditions are no other list's: nothing of a higher priority is warned of.
         Assert.DoesNotContain(plan.Warnings, x => x.Contains("with conditions", StringComparison.Ordinal));
+    }
+
+    // The storefront takes no price from a price list of a priority below 0: a list the row names that reaches the store
+    // only so is refused, and one that also reaches it with a priority of 0 or more is taken.
+    [Fact]
+    public async Task PlanAsync_APriceListTheRowNames_ReachingTheStoreOnlyWithAPriorityBelow0_IsRefused()
+    {
+        // Arrange
+        var data = CreateData();
+        data.AddPricelist("never", "USD", "Never USD");
+        data.Assign("never", storeId: StoreX, priority: -1);
+        data.Assign("never", catalogId: CatalogX, priority: -5);
+        data.AddPricelist("mixed", "USD", "Mixed USD");
+        data.Assign("mixed", storeId: StoreX, priority: -1);
+        data.Assign("mixed", catalogId: CatalogX);
+
+        // Act
+        var plans = (await CreatePart(data).PlanAsync(CreateContext(data),
+        [
+            CreateRow(1, "p-new", "NEW-1", """{ "price_list_id": "never", "list": 10 }""", isNew: true),
+            CreateRow(2, "p-new2", "NEW-2", """{ "price_list_id": "mixed", "list": 10 }""", isNew: true),
+        ])).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.Equal("Price list 'never' reaches store 'store-x' in USD only with a priority below 0: its customers would not see the price.",
+            Assert.Single(plans[0].Errors));
+        Assert.Empty(plans[0].SavedPrices);
+        Assert.Empty(plans[1].Errors);
+        Assert.Equal("mixed", Assert.Single(plans[1].SavedPrices).PricelistId);
+    }
+
+    // A price list the row names under a list without conditions and of a higher priority is warned of: every customer gets
+    // that list's prices for the products it holds. The list of the highest priority is warned of nothing.
+    [Fact]
+    public async Task PlanAsync_APriceListTheRowNames_UnderAHigherOneWithoutConditions_IsWarnedOf()
+    {
+        // Arrange
+        var data = CreateData();
+        data.AddPricelist("outlet", "USD", "Outlet USD");
+        data.Assign("outlet", storeId: StoreX, priority: 5);
+
+        // Act
+        var plans = await CreatePart(data).PlanAsync(CreateContext(data),
+        [
+            CreateRow(1, "p-new", "NEW-1", """{ "price_list_id": "base-usd", "list": 10 }""", isNew: true),
+            CreateRow(2, "p-new2", "NEW-2", """{ "price_list_id": "outlet", "list": 10 }""", isNew: true),
+        ]);
+
+        // Assert
+        Assert.Empty(plans[0].Errors);
+        Assert.Contains("1 price list without conditions and a higher priority gives every customer of the store its prices in USD for the products " +
+            "it holds.", plans[0].Warnings);
+        Assert.Empty(plans[1].Errors);
+        Assert.DoesNotContain(plans[1].Warnings, x => x.Contains("a higher priority", StringComparison.Ordinal));
     }
 
     // The base list: the first without conditions and with a priority of 0 or more, by priority, then name, descending, among
@@ -346,6 +436,30 @@ public class PriceProductSetupPartTests
         Assert.False(CreateStorePricelists(data).HasConditions(assignment));
     }
 
+    // A price list's name and an assignment's take 128 characters: of a long store name, the new list's name takes what fits
+    // beside the currency. The warning names the store whole.
+    [Fact]
+    public async Task PlanAsync_ANewPriceListOfAStoreWithALongName_GetsANameThatFits()
+    {
+        // Arrange
+        var data = CreateData();
+        var storeName = "Store " + new string('X', 122);
+        data.GetStore(StoreX).Name = storeName;
+
+        // Act
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await CreatePart(data).PlanAsync(CreateContext(data),
+            [CreateRow(1, "p1", "X-1", """{ "currency": "EUR", "list": 22 }""")])));
+
+        // Assert
+        Assert.Empty(plan.Errors);
+        var name = Assert.Single(plan.NewPricelists).Name;
+        Assert.Equal(128, name.Length);
+        Assert.Equal($"{storeName[..124]} EUR", name);
+        Assert.Equal(name, Assert.Single(plan.NewAssignments).Name);
+        Assert.Contains($"Creates the price list '{name}' and assigns it to the store '{storeName}' only, so the other stores of its catalog are not " +
+            "affected.", plan.Warnings);
+    }
+
     // A second price for quantity 1 in the list, and quantity prices without a price for quantity 1, are warned of.
     [Fact]
     public async Task PlanAsync_WarnsOfASecondPriceForQuantity1_AndOfQuantityPricesWithoutOne()
@@ -364,8 +478,37 @@ public class PriceProductSetupPartTests
 
         // Assert
         Assert.Contains("The price list 'Base USD' holds 2 prices of SKU 'X-1' for quantity 1: the first one changes, the others stay as they are.", plans[0].Warnings);
-        Assert.Equal("price-1", Assert.Single(((PricePartPlan)plans[0]).SavedPrices).Id);
+        // The first the search returns: PriceSearchService sorts by list price, so the price of 23.
+        Assert.Equal("price-2", Assert.Single(((PricePartPlan)plans[0]).SavedPrices).Id);
         Assert.Contains("SKU 'X-2' has quantity prices in USD but no price for quantity 1, the storefront's base price.", plans[1].Warnings);
+    }
+
+    // The warning follows the prices after the plan, whether the row names tiers or not: removing the price for quantity 1
+    // of a product that keeps its quantity prices is warned of; removing it with them, or of a product without them, is not.
+    [Fact]
+    public async Task PlanAsync_WarnsOfQuantityPricesKeptWithoutAPriceForQuantity1_WhenTheRowNamesNoTiers()
+    {
+        // Arrange
+        var data = CreateData();
+        data.AddPrice(Base, "p1", 24);
+        data.AddPrice(Base, "p1", 19, quantity: 25);
+        data.AddPrice(Base, "p2", 24);
+        data.AddPrice(Base, "p2", 19, quantity: 25);
+        data.AddPrice(Base, "p3", 30);
+
+        // Act
+        var plans = await CreatePart(data).PlanAsync(CreateContext(data),
+        [
+            CreateRow(1, "p1", "X-1", """{ "list": null }"""),
+            CreateRow(2, "p2", "X-2", """{ "list": null, "tiers": [] }"""),
+            CreateRow(3, "p3", "X-3", """{ "list": null }"""),
+        ]);
+
+        // Assert
+        Assert.All(plans, x => Assert.Empty(x.Errors));
+        Assert.Contains("SKU 'X-1' has quantity prices in USD but no price for quantity 1, the storefront's base price.", plans[0].Warnings);
+        Assert.DoesNotContain(plans[1].Warnings, x => x.Contains("no price for quantity 1", StringComparison.Ordinal));
+        Assert.DoesNotContain(plans[2].Warnings, x => x.Contains("no price for quantity 1", StringComparison.Ordinal));
     }
 
     // The check as the storefront prices a product for a customer of no customer group.

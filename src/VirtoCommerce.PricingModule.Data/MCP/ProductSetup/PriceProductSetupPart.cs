@@ -39,6 +39,9 @@ public partial class PriceProductSetupPart(
     // The prices one search page reads: the criteria's default of 20 would cost a page of queries per 20 prices.
     private const int SearchPageSize = 1000;
 
+    // The longest name a price list and an assignment take: the columns PricelistEntity.Name and PricelistAssignmentEntity.Name.
+    private const int MaxNameLength = 128;
+
     public static class FindingIds
     {
         public const string Missing = "price-missing";
@@ -326,7 +329,7 @@ public partial class PriceProductSetupPart(
         return setupFindings.ForProduct(product, Name, id, severity);
     }
 
-    protected static string Format(decimal value)
+    protected virtual string Format(decimal value)
     {
         return value.ToString("0.00##", CultureInfo.InvariantCulture);
     }

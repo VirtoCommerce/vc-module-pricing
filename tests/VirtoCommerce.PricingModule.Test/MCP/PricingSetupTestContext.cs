@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -132,6 +133,9 @@ public static class PricingSetupTestContext
                 var found = data.Prices
                     .Where(x => criteria.PriceListIds.IsNullOrEmpty() || criteria.PriceListIds.Contains(x.PricelistId))
                     .Where(x => criteria.ProductIds.IsNullOrEmpty() || criteria.ProductIds.Contains(x.ProductId))
+                    // In PriceSearchService's default order: by list price, then by id.
+                    .OrderBy(x => x.List)
+                    .ThenBy(x => x.Id, StringComparer.Ordinal)
                     .ToList();
 
                 return new PriceSearchResult

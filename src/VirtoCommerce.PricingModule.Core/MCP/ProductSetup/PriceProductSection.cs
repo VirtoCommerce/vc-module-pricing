@@ -11,8 +11,8 @@ namespace VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
 [JsonConverter(typeof(PriceProductSectionConverter))]
 [Description("The product's prices in the store, in its default currency: { \"list\": 24.00, \"sale\": 21.00, \"tiers\": [ { \"quantity\": 25, " +
     "\"list\": 19.00 } ] }. sale and tiers are optional, tiers being the complete list of prices from larger quantities on; currency and " +
-    "price_list_id may be added, and several currencies are a list of such objects. A field left out keeps its value; sale null removes " +
-    "the sale price, list null removes the price.")]
+    "price_list_id may be added, and several currencies are a list of such objects. A field left out keeps its value, but each tier is " +
+    "given whole (its sale left out removes it); sale null removes the sale price, list null removes the price.")]
 public class PriceProductSection
 {
     public IList<PriceSectionEntry> Prices { get; set; } = [];

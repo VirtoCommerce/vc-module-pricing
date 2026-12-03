@@ -72,8 +72,8 @@ public partial class PriceProductSetupPart
         ArgumentNullException.ThrowIfNull(rows);
 
         var plans = rows.Select(x => x.Plans.TryGetValue(Name, out var plan) ? plan : null).OfType<PricePartPlan>().ToList();
-        var pricelists = plans.SelectMany(x => x.NewPricelists).DistinctBy(x => x.Id).ToList();
-        var assignments = plans.SelectMany(x => x.NewAssignments).DistinctBy(x => x.Id).ToList();
+        var pricelists = plans.SelectMany(x => x.NewPricelists).DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        var assignments = plans.SelectMany(x => x.NewAssignments).DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToList();
         var saved = plans.SelectMany(x => x.SavedPrices).ToList();
         var deleted = plans.SelectMany(x => x.DeletedPrices).Select(x => x.Id).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -151,8 +151,9 @@ public partial class PriceProductSetupPart
         return target;
     }
 
-    // The price list a currency's prices go into: the one the row names, which must reach the store in that currency; with
-    // none named, the base one every customer of the store gets, else a new one assigned to the store.
+    // The price list a currency's prices go into: the one the row names, which must reach the store in that currency with a
+    // priority the storefront takes prices from; with none named, the base one every customer of the store gets, else a new
+    // one assigned to the store.
     protected virtual async Task<PriceTarget> ResolveTargetAsync(Store store, string currency, string pricelistId, DateTime now)
     {
         var target = AbstractTypeFactory<PriceTarget>.TryCreateInstance();
@@ -161,11 +162,14 @@ public partial class PriceProductSetupPart
 
         if (pricelistId != null)
         {
-            target.Assignment = assignments.FirstOrDefault(x => x.PricelistId.EqualsIgnoreCase(pricelistId));
+            var named = assignments.Where(x => x.PricelistId.EqualsIgnoreCase(pricelistId)).ToList();
+            target.Assignment = named.FirstOrDefault(storePricelists.HasAcceptablePriority);
 
             if (target.Assignment == null)
             {
-                target.Error = $"Price list '{pricelistId}' does not reach store '{store.Id}' in {currency}: its customers would not see the price.";
+                target.Error = named.Count == 0
+                    ? $"Price list '{pricelistId}' does not reach store '{store.Id}' in {currency}: its customers would not see the price."
+                    : $"Price list '{pricelistId}' reaches store '{store.Id}' in {currency} only with a priority below 0: its customers would not see the price.";
                 return target;
             }
         }
@@ -184,16 +188,38 @@ public partial class PriceProductSetupPart
             target.Warnings.Add(await GetReachWarningAsync(store, target));
         }
 
+        target.Warnings.AddRange(GetHigherPriorityWarnings(target, assignments));
+
+        return target;
+    }
+
+    // The price lists of a higher priority that reach the store in the currency: the storefront takes a product's price from
+    // the list of the highest priority that holds one (DefaultPricingPriorityFilterPolicy), for every customer when the list
+    // has no conditions, for the customers who meet them when it has.
+    protected virtual IList<string> GetHigherPriorityWarnings(PriceTarget target, IList<PricelistAssignment> assignments)
+    {
+        var warnings = new List<string>();
         var priority = target.Assignment?.Priority ?? target.NewAssignment.Priority;
-        var conditional = assignments.Where(x => storePricelists.HasConditions(x) && x.Priority > priority).Select(x => x.PricelistId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var higher = assignments.Where(x => x.Priority > priority).ToList();
+        var unconditional = higher.Where(x => !storePricelists.HasConditions(x)).Select(x => x.PricelistId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var conditional = higher.Where(x => storePricelists.HasConditions(x)).Select(x => x.PricelistId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
+        if (unconditional > 0)
+        {
+            warnings.Add(unconditional == 1
+                ? $"1 price list without conditions and a higher priority gives every customer of the store its prices in {target.Currency} for the " +
+                    "products it holds."
+                : $"{unconditional} price lists without conditions and a higher priority give every customer of the store their prices in " +
+                    $"{target.Currency} for the products they hold.");
+        }
 
         if (conditional > 0)
         {
-            target.Warnings.Add($"{(conditional == 1 ? "1 price list" : $"{conditional} price lists")} with conditions and a higher priority " +
-                $"may give some customers of the store another price in {currency}.");
+            warnings.Add($"{(conditional == 1 ? "1 price list" : $"{conditional} price lists")} with conditions and a higher priority " +
+                $"may give some customers of the store another price in {target.Currency}.");
         }
 
-        return target;
+        return warnings;
     }
 
     // No price list without conditions reaches the store in the currency: a new one named by the store and the currency,
@@ -205,7 +231,7 @@ public partial class PriceProductSetupPart
 
         var pricelist = AbstractTypeFactory<Pricelist>.TryCreateInstance();
         pricelist.Id = Guid.NewGuid().ToString("N");
-        pricelist.Name = $"{storeName} {target.Currency}";
+        pricelist.Name = GetNewPricelistName(store, target.Currency);
         pricelist.Currency = target.Currency;
 
         var assignment = AbstractTypeFactory<PricelistAssignment>.TryCreateInstance();
@@ -219,6 +245,17 @@ public partial class PriceProductSetupPart
         target.NewAssignment = assignment;
         target.Warnings.Add($"Creates the price list '{pricelist.Name}' and assigns it to the store '{storeName}' only, so the other stores of " +
             "its catalog are not affected.");
+    }
+
+    // "Store X EUR": the store's name and the currency, the store's name shortened so the whole name fits (MaxNameLength).
+    protected virtual string GetNewPricelistName(Store store, string currency)
+    {
+        var storeName = store.Name ?? store.Id;
+        var suffix = $" {currency}";
+
+        return storeName.Length + suffix.Length <= MaxNameLength
+            ? storeName + suffix
+            : storeName[..(MaxNameLength - suffix.Length)].TrimEnd() + suffix;
     }
 
     // "Prices in USD go into the price list 'BoltsUSD', assigned to the store's catalog: it reaches this store and 1 other
@@ -263,7 +300,7 @@ public partial class PriceProductSetupPart
             return;
         }
 
-        if (entry.Tiers?.Count > 0 && !HasBasePrice(plan, prices, row.Product.Id, target.Pricelist.Id))
+        if (HasTierPrices(plan, prices, row.Product.Id, target.Pricelist.Id) && !HasBasePrice(plan, prices, row.Product.Id, target.Pricelist.Id))
         {
             plan.Warnings.Add($"SKU '{row.Sku}' has quantity prices in {currency} but no price for quantity 1, the storefront's base price.");
         }
@@ -344,8 +381,8 @@ public partial class PriceProductSetupPart
         plan.AddChange($"price.{currency}.sale", sale, price.Sale);
     }
 
-    // The tiers: the complete list of prices from larger quantities on, matched to the current ones by quantity; a current
-    // quantity the tiers leave out loses its price.
+    // The tiers: the complete list of prices from larger quantities on, one price per quantity, matched to the current ones by
+    // quantity; a current quantity the tiers leave out loses its price, and a quantity they keep loses its other prices.
     protected virtual void PlanTiers(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> prices)
     {
         var tiers = entry.Tiers;
@@ -390,7 +427,7 @@ public partial class PriceProductSetupPart
         }
 
         plan.SavedPrices.AddRange(changed);
-        plan.DeletedPrices.AddRange(current.Where(x => tiers.All(t => t.Quantity != x.MinQuantity)));
+        plan.DeletedPrices.AddRange(current.Where(x => !planned.Any(p => ReferenceEquals(p, x))));
         plan.AddChange($"price.{currency}.tiers", before, FormatTiers(planned));
     }
 
@@ -399,6 +436,13 @@ public partial class PriceProductSetupPart
     {
         return plan.SavedPrices.Any(x => x.MinQuantity <= 1 && x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(pricelistId)) ||
             prices.Any(x => x.MinQuantity <= 1 && !plan.DeletedPrices.Any(d => ReferenceEquals(d, x)));
+    }
+
+    // Whether the product keeps or gets a price for a quantity above 1 in the price list after the plan.
+    protected virtual bool HasTierPrices(PricePartPlan plan, IList<Price> prices, string productId, string pricelistId)
+    {
+        return plan.SavedPrices.Any(x => x.MinQuantity > 1 && x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(pricelistId)) ||
+            prices.Any(x => x.MinQuantity > 1 && !plan.DeletedPrices.Any(d => ReferenceEquals(d, x)));
     }
 
     protected virtual Price CreatePrice(ProductSetupRow row, PriceTarget target, int quantity)
@@ -428,7 +472,7 @@ public partial class PriceProductSetupPart
     }
 
     // "25: 19.00, 100: 17.50 (sale 16.00)", or null for none.
-    protected static string FormatTiers(IEnumerable<Price> prices)
+    protected virtual string FormatTiers(IEnumerable<Price> prices)
     {
         var text = string.Join(", ", prices
             .OrderBy(x => x.MinQuantity)

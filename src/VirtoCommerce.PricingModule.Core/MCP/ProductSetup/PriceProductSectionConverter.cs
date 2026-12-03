@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
 
@@ -11,7 +12,7 @@ public class PriceProductSectionConverter : JsonConverter<PriceProductSection>
 {
     public override PriceProductSection Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var section = new PriceProductSection();
+        var section = AbstractTypeFactory<PriceProductSection>.TryCreateInstance();
 
         switch (reader.TokenType)
         {
