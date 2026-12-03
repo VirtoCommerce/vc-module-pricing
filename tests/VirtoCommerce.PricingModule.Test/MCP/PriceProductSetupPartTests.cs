@@ -10,6 +10,7 @@ using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
+using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
 using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 using Xunit;
@@ -55,6 +56,31 @@ public class PriceProductSetupPartTests
         Assert.Equal(2, two.Prices.Count);
         Assert.Equal(((decimal?)null, false, true), (two.Prices[0].List, two.Prices[0].HasList, two.Prices[0].HasSale));
         Assert.Equal(("EUR", "eu"), (two.Prices[1].Currency, two.Prices[1].PriceListId));
+    }
+
+    // A solution's own entry type, installed over PriceSectionEntry, is what the section's entries are read as, one entry or a
+    // list: its own field is read, not refused as unknown.
+    [Fact]
+    public void Section_ReadsItsEntriesAsTheTypeTheFactoryCreates()
+    {
+        // Arrange
+        AbstractTypeFactory<PriceSectionEntry>.OverrideType<PriceSectionEntry, NotedPriceSectionEntry>();
+
+        try
+        {
+            // Act
+            var one = Read("""{ "list": 24, "note": "one" }""");
+            var two = Read("""[ { "list": 24 }, { "currency": "EUR", "list": 22, "note": "two" } ]""");
+
+            // Assert
+            var entry = Assert.IsType<NotedPriceSectionEntry>(Assert.Single(one.Prices));
+            Assert.Equal((24m, "one"), (entry.List, entry.Note));
+            Assert.Equal([null, "two"], two.Prices.Select(x => Assert.IsType<NotedPriceSectionEntry>(x).Note));
+        }
+        finally
+        {
+            AbstractTypeFactory<PriceSectionEntry>.OverrideType<NotedPriceSectionEntry, PriceSectionEntry>();
+        }
     }
 
     // A field the section does not have, or a value that is neither an object nor a list, refuses the row.
