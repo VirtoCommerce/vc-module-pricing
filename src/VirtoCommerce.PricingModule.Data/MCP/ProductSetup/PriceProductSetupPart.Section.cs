@@ -48,8 +48,12 @@ public partial class PriceProductSetupPart
 
         var entries = await GetTargetsAsync(context.Store, rows, read, now);
 
-        // The current prices of the whole call, in one search.
-        var pricelistIds = entries.Where(x => x.Target.Error == null && !x.Target.IsNew).Select(x => x.Target.Pricelist.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // The current prices of the whole call, with those of the targets' lists of the same priority, in one search.
+        var pricelistIds = entries
+            .Where(x => x.Target.Error == null && !x.Target.IsNew)
+            .SelectMany(x => x.Target.SamePriorityPricelists.Select(p => p.Id).Prepend(x.Target.Pricelist.Id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var productIds = entries.Where(x => !rows[x.Row].IsNewProduct).Select(x => rows[x.Row].Product.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var prices = await GetUndatedPricesAsync(pricelistIds, productIds, clone: true);
 
@@ -206,6 +210,7 @@ public partial class PriceProductSetupPart
         }
 
         target.Warnings.AddRange(GetHigherPriorityWarnings(target, assignments));
+        target.SamePriorityPricelists = GetSamePriorityPricelists(target, assignments);
 
         return target;
     }
@@ -235,6 +240,17 @@ public partial class PriceProductSetupPart
         }
 
         return warnings;
+    }
+
+    protected virtual IList<Pricelist> GetSamePriorityPricelists(PriceTarget target, IList<PricelistAssignment> assignments)
+    {
+        var priority = target.Assignment?.Priority ?? target.NewAssignment.Priority;
+
+        return assignments
+            .Where(x => x.Priority == priority && !storePricelists.HasConditions(x) && !x.PricelistId.EqualsIgnoreCase(target.Pricelist.Id))
+            .Select(x => x.Pricelist)
+            .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     protected virtual void PlanNewPricelist(Store store, PriceTarget target)
@@ -308,6 +324,7 @@ public partial class PriceProductSetupPart
         }
 
         CompleteEntryPlan(row, plan, currency, target, prices);
+        WarnOfSamePriorityPrice(row, plan, currency, target, allPrices);
     }
 
     protected virtual IList<Price> GetCurrentPrices(ProductSetupRow row, PriceTarget target, IList<Price> allPrices)
@@ -335,6 +352,34 @@ public partial class PriceProductSetupPart
         }
 
         plan.Warnings.AddDistinct([.. target.Warnings]);
+    }
+
+    // As DefaultPricingPriorityFilterPolicy: of undated prices in lists of the same priority, the storefront shows the lower.
+    protected virtual void WarnOfSamePriorityPrice(ProductSetupRow row, PricePartPlan plan, string currency, PriceTarget target, IList<Price> allPrices)
+    {
+        var price = plan.SavedPrices.FirstOrDefault(x => x.MinQuantity <= 1 && x.ProductId.EqualsIgnoreCase(row.Product.Id) && x.PricelistId.EqualsIgnoreCase(target.Pricelist.Id));
+        if (price == null)
+        {
+            return;
+        }
+
+        var shown = allPrices
+            .Where(x => x.MinQuantity <= 1 && x.ProductId.EqualsIgnoreCase(row.Product.Id) && target.SamePriorityPricelists.Any(p => p.Id.EqualsIgnoreCase(x.PricelistId)))
+            .MinBy(GetComparedAmount);
+
+        if (shown == null || GetComparedAmount(shown) >= GetComparedAmount(price))
+        {
+            return;
+        }
+
+        var pricelist = target.SamePriorityPricelists.First(x => x.Id.EqualsIgnoreCase(shown.PricelistId));
+        plan.Warnings.Add($"The price list '{pricelist.Name}' has the same priority and a lower price of SKU '{row.Sku}' in {currency}, " +
+            $"{FormatPrice(shown)}: the storefront shows that one.");
+    }
+
+    protected virtual decimal GetComparedAmount(Price price)
+    {
+        return Math.Min(price.Sale ?? price.List, price.List);
     }
 
     protected virtual void PlanBasePrice(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> prices)
@@ -498,8 +543,13 @@ public partial class PriceProductSetupPart
     {
         var text = string.Join(", ", prices
             .OrderBy(x => x.MinQuantity)
-            .Select(x => x.Sale == null ? $"{x.MinQuantity}: {Format(x.List)}" : $"{x.MinQuantity}: {Format(x.List)} (sale {Format(x.Sale.Value)})"));
+            .Select(x => $"{x.MinQuantity}: {FormatPrice(x)}"));
 
         return text.Length == 0 ? null : text;
+    }
+
+    protected virtual string FormatPrice(Price price)
+    {
+        return price.Sale == null ? Format(price.List) : $"{Format(price.List)} (sale {Format(price.Sale.Value)})";
     }
 }

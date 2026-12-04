@@ -246,6 +246,72 @@ public class PriceProductSetupPartTests
         Assert.Equal((cheaper.Id, Dealer), (Assert.Single(plan.SavedPrices).Id, plan.SavedPrices[0].PricelistId));
     }
 
+    // Of undated prices in lists of the same priority, the storefront shows the lower one, comparing the lower of list and
+    // sale: a row's new price for quantity 1 above the price of another such list without conditions is warned of, with that
+    // list and its price; a new price below it, or of the same amount, is not. Those lists' prices come in the call's one
+    // price search.
+    [Fact]
+    public async Task PlanAsync_ANewPriceAboveTheOneOfAListOfTheSamePriority_IsWarnedOf()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        data.AddPricelist(Dealer, "USD", "Dealer USD");
+        data.Assign(Dealer, catalogId: CatalogX, priority: 1, name: "A dealer");
+        // 'Base USD' holds the lower price of each product: it is the list the storefront takes their prices from.
+        data.AddPrice(Base, "p1", 10);
+        data.AddPrice(Base, "p2", 10);
+        data.AddPrice(Base, "p3", 10);
+        data.AddPrice(Base, "p4", 10);
+        data.AddPrice(Dealer, "p1", 12);
+        data.AddPrice(Dealer, "p2", 12);
+        data.AddPrice(Dealer, "p3", 12);
+        data.AddPrice(Dealer, "p4", 15, sale: 12);
+        var rows = new[]
+        {
+            CreateRow(1, "p1", "X-1", """{ "list": 13 }"""),
+            CreateRow(2, "p2", "X-2", """{ "list": 11 }"""),
+            CreateRow(3, "p3", "X-3", """{ "list": 12 }"""),
+            CreateRow(4, "p4", "X-4", """{ "list": 13 }"""),
+        };
+
+        // Act
+        var plans = (await CreatePart(data).PlanAsync(CreateContext(data), rows)).Cast<PricePartPlan>().ToList();
+
+        // Assert
+        Assert.All(plans, x => Assert.Equal(Base, Assert.Single(x.SavedPrices).PricelistId));
+        Assert.Contains("The price list 'Dealer USD' has the same priority and a lower price of SKU 'X-1' in USD, 12.00: the storefront shows that one.",
+            plans[0].Warnings);
+        Assert.DoesNotContain(plans[1].Warnings, x => x.Contains("the same priority", StringComparison.Ordinal));
+        Assert.DoesNotContain(plans[2].Warnings, x => x.Contains("the same priority", StringComparison.Ordinal));
+        Assert.Contains("The price list 'Dealer USD' has the same priority and a lower price of SKU 'X-4' in USD, 15.00 (sale 12.00): the storefront " +
+            "shows that one.", plans[3].Warnings);
+        Assert.Equal([Base, Dealer], Assert.Single(data.PriceSearches).PriceListIds.Order());
+    }
+
+    // The storefront compares the prices of lists of the same priority only, and a list with conditions gives its prices to
+    // some customers only: a lower price in a list of a lower priority, or in a list of the same priority with conditions, is
+    // not warned of.
+    [Fact]
+    public async Task PlanAsync_ALowerPriceInAListOfAnotherPriorityOrWithConditions_IsNotWarnedOf()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPricelist("vip", "USD", "VIP USD");
+        data.Assign("vip", storeId: StoreX, priority: 1, conditional: true);
+        data.AddPrice(Base, "p1", 10);
+        data.AddPrice(Clearance, "p1", 5);
+        data.AddPrice("vip", "p1", 5);
+
+        // Act
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await CreatePart(data).PlanAsync(CreateContext(data),
+            [CreateRow(1, "p1", "X-1", """{ "list": 13 }""")])));
+
+        // Assert
+        Assert.Equal(["price.USD.list: 10 -> 13"], Changes(plan));
+        Assert.DoesNotContain(plan.Warnings, x => x.Contains("the same priority", StringComparison.Ordinal));
+    }
+
     // The storefront takes a product's price from the list of the highest priority that holds one, though a lower list is
     // cheaper: a product the base list holds a price for changes there, and one only a lower list holds changes in that list.
     // The lists are found with one evaluation per currency for the call.
