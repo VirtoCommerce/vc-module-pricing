@@ -253,12 +253,11 @@ namespace VirtoCommerce.PricingModule.Web.Controllers.Api
                 return BadRequest(ModelState);
             }
 
-            var result = await priceSearchService.SearchAsync(new PricesSearchCriteria
+            var targetPrices = await priceSearchService.SearchAllAsync(new PricesSearchCriteria
             {
                 ProductIds = productPrices.Select(x => x.ProductId).ToList(),
-                Take = int.MaxValue,
             });
-            var targetPricesGroups = result.Results.GroupBy(x => x.PricelistId).ToDictionary(g => g.Key);
+            var targetPricesGroups = targetPrices.GroupBy(x => x.PricelistId).ToDictionary(g => g.Key);
 
             foreach (var productPrice in productPrices)
             {
@@ -325,8 +324,8 @@ namespace VirtoCommerce.PricingModule.Web.Controllers.Api
         [Route("api/catalog/products/{productId}/pricelists")]
         public async Task<ActionResult<Pricelist[]>> GetProductPriceLists(string productId)
         {
-            var productPrices = (await priceSearchService.SearchNoCloneAsync(new PricesSearchCriteria { Take = int.MaxValue, ProductId = productId })).Results;
-            var priceLists = (await pricelistSearchService.SearchAsync(new PricelistSearchCriteria { Take = int.MaxValue })).Results;
+            var productPrices = await priceSearchService.SearchAllNoCloneAsync(new PricesSearchCriteria { ProductId = productId });
+            var priceLists = await pricelistSearchService.SearchAllAsync(new PricelistSearchCriteria());
             foreach (var pricelist in priceLists)
             {
                 pricelist.Prices = productPrices.Where(x => x.PricelistId == pricelist.Id).ToList();
@@ -475,11 +474,11 @@ namespace VirtoCommerce.PricingModule.Web.Controllers.Api
             {
                 PriceListId = pricelistId,
                 ProductIds = productIds,
-                Take = int.MaxValue,
             };
 
-            var searchResult = await priceSearchService.SearchNoCloneAsync(searchCriteria);
-            await priceService.DeleteAsync(searchResult.Results.Select(x => x.Id).ToList());
+            // All pages are read before deleting: deleting while paging by offset would skip prices
+            var prices = await priceSearchService.SearchAllNoCloneAsync(searchCriteria);
+            await priceService.DeleteAsync(prices.Select(x => x.Id).ToList());
 
             return NoContent();
         }
