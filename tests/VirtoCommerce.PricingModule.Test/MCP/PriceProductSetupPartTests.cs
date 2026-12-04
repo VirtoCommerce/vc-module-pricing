@@ -220,6 +220,97 @@ public class PriceProductSetupPartTests
         Assert.Contains("SKU 'X-2' has quantity prices in USD but no price for quantity 1, the storefront's base price.", plans[1].Warnings);
     }
 
+    // Of a product without a price for quantity 1, the storefront shows the price of its lowest quantity, from the list the
+    // evaluator selects it from: the state names that list with the product's prices there, also when the price of a larger
+    // quantity comes from another list. Sent back in a row, the state changes nothing.
+    [Fact]
+    public async Task GetStatesAsync_AProductPricedOnlyByQuantity_ShowsTheListOfItsLowestQuantitysPrice()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPrice(Clearance, "p1", 9, quantity: 10);
+        data.AddPrice(Clearance, "p1", 8, quantity: 25);
+        // The price for 10 comes from 'Clearance USD', the one for 25 from 'Base USD', of a higher priority.
+        data.AddPrice(Clearance, "p2", 9, quantity: 10);
+        data.AddPrice(Base, "p2", 8, quantity: 25);
+        var part = CreatePart(data);
+
+        // Act
+        var states = await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"), Product("p2")));
+        var plans = await part.PlanAsync(CreateContext(data),
+        [
+            CreateRow(1, "p1", "X-1", JsonSerializer.Serialize(states["p1"], McpSerialization.Options)),
+            CreateRow(2, "p2", "X-2", JsonSerializer.Serialize(states["p2"], McpSerialization.Options)),
+        ]);
+
+        // Assert
+        var entry = Assert.Single(Assert.IsType<PriceProductSection>(states["p1"]).Prices);
+        Assert.Equal(("USD", Clearance, (decimal?)null, (decimal?)null), (entry.Currency, entry.PriceListId, entry.List, entry.Sale));
+        Assert.Equal([(10, 9m), (25, 8m)], entry.Tiers.Select(x => (x.Quantity, x.List)));
+        var other = Assert.Single(Assert.IsType<PriceProductSection>(states["p2"]).Prices);
+        Assert.Equal(Clearance, other.PriceListId);
+        Assert.Equal([(10, 9m)], other.Tiers.Select(x => (x.Quantity, x.List)));
+        Assert.All(plans, x =>
+        {
+            Assert.Empty(x.Errors);
+            Assert.Empty(x.Changes);
+        });
+    }
+
+    // A row's list price for a product priced only by quantity goes into the list of its quantity prices, which stay: in the
+    // base list of a higher priority, the new price would make the storefront ignore them. Applied, the state shows that
+    // list with the new price and the quantity prices.
+    [Fact]
+    public async Task PlanAsync_And_ApplyAsync_AProductPricedOnlyByQuantity_GetsItsPriceForQuantity1InTheListOfItsQuantityPrices()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        data.AddPrice(Clearance, "p1", 9, quantity: 10);
+        var part = CreatePart(data);
+        var row = CreateRow(1, "p1", "X-1", """{ "list": 12 }""");
+
+        // Act
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await part.PlanAsync(CreateContext(data), [row])));
+        row.Plans[PriceProductSetupPart.PartName] = plan;
+        await part.ApplyAsync(CreateContext(data), [row]);
+        var state = Assert.IsType<PriceProductSection>((await part.GetStatesAsync(CreateContext(data, StoreX, Product("p1"))))["p1"]);
+
+        // Assert
+        Assert.Empty(plan.Errors);
+        Assert.Equal(["price.USD.list:  -> 12"], Changes(plan));
+        var saved = Assert.Single(plan.SavedPrices);
+        Assert.Equal((Clearance, 1), (saved.PricelistId, saved.MinQuantity));
+        Assert.Empty(plan.DeletedPrices);
+        Assert.Contains("Prices in USD go into the price list 'Clearance USD', assigned to the store: it reaches this store only.", plan.Warnings);
+        Assert.DoesNotContain(plan.Warnings, x => x.Contains("no price for quantity 1", StringComparison.Ordinal));
+        var entry = Assert.Single(state.Prices);
+        Assert.Equal((Clearance, 12m), (entry.PriceListId, entry.List));
+        Assert.Equal([(10, 9m)], entry.Tiers.Select(x => (x.Quantity, x.List)));
+    }
+
+    // The quantity prices of a product priced only by quantity change in the list that holds them, and the warning of
+    // quantity prices without a price for quantity 1 reads that list.
+    [Fact]
+    public async Task PlanAsync_AProductPricedOnlyByQuantity_ChangesItsQuantityPricesInTheirList()
+    {
+        // Arrange
+        var data = CreateData(basePriority: 1);
+        AddClearance(data);
+        var tier = data.AddPrice(Clearance, "p1", 9, quantity: 10);
+
+        // Act
+        var plan = Assert.IsType<PricePartPlan>(Assert.Single(await CreatePart(data).PlanAsync(CreateContext(data),
+            [CreateRow(1, "p1", "X-1", """{ "tiers": [ { "quantity": 10, "list": 8 } ] }""")])));
+
+        // Assert
+        Assert.Empty(plan.Errors);
+        Assert.Equal(["price.USD.tiers: 10: 9.00 -> 10: 8.00"], Changes(plan));
+        Assert.Equal((tier.Id, Clearance), (Assert.Single(plan.SavedPrices).Id, plan.SavedPrices[0].PricelistId));
+        Assert.Contains("SKU 'X-1' has quantity prices in USD but no price for quantity 1, the storefront's base price.", plan.Warnings);
+    }
+
     // Of price lists of the same priority, the storefront takes the cheaper price: the state and a row naming no price list
     // take the list that holds it, though another list is the base one.
     [Fact]

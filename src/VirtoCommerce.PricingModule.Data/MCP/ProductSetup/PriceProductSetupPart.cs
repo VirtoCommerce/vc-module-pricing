@@ -229,8 +229,9 @@ public partial class PriceProductSetupPart(
         return context.Index != null && context.Index.TryGetValue(product.Id, out var state) && state.IsIndexed && !state.PriceCurrencies.ContainsIgnoreCase(currency);
     }
 
-    // As the storefront evaluates a product's price for a customer of no customer group.
-    protected virtual async Task<IDictionary<string, Price>> EvaluateBasePricesAsync(Store store, string currency, IList<string> productIds, DateTime now)
+    // As the storefront evaluates a product's prices for a customer of no customer group. The context's quantity of 0
+    // gives the price of every quantity.
+    protected virtual async Task<IList<Price>> EvaluatePricesAsync(Store store, string currency, IList<string> productIds, DateTime now)
     {
         var context = AbstractTypeFactory<PriceEvaluationContext>.TryCreateInstance();
         context.StoreId = store.Id;
@@ -239,7 +240,12 @@ public partial class PriceProductSetupPart(
         context.Currency = currency;
         context.CertainDate = now;
 
-        var prices = await pricingEvaluator.EvaluateProductPricesAsync(context);
+        return await pricingEvaluator.EvaluateProductPricesAsync(context);
+    }
+
+    protected virtual async Task<IDictionary<string, Price>> EvaluateBasePricesAsync(Store store, string currency, IList<string> productIds, DateTime now)
+    {
+        var prices = await EvaluatePricesAsync(store, currency, productIds, now);
 
         return prices
             .Where(x => x.MinQuantity <= 1)
@@ -247,14 +253,16 @@ public partial class PriceProductSetupPart(
             .ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
     }
 
-    // Only a price of the product's own counts: the evaluator gives a variation without prices its main product's
-    // price, without an id, and the main product's list is not the variation's.
+    // The list of the product's own price for its lowest quantity, as the storefront prices a product without a price for
+    // quantity 1. The evaluator gives a variation without prices its main product's, without an id: not the variation's own.
     protected virtual async Task<IDictionary<string, string>> GetEffectivePricelistIdsAsync(Store store, string currency, IList<string> productIds, DateTime now)
     {
-        var prices = await EvaluateBasePricesAsync(store, currency, productIds, now);
+        var prices = await EvaluatePricesAsync(store, currency, productIds, now);
 
-        return prices.Values
+        return prices
             .Where(x => !string.IsNullOrEmpty(x.Id))
+            .OrderBy(x => x.MinQuantity)
+            .DistinctBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.ProductId, x => x.PricelistId, StringComparer.OrdinalIgnoreCase);
     }
 
