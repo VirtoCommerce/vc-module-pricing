@@ -4,6 +4,7 @@ using System.Linq;
 using VirtoCommerce.CoreModule.Core.Conditions;
 using VirtoCommerce.PricingModule.Core.Model;
 using VirtoCommerce.PricingModule.Core.Model.Conditions;
+using VirtoCommerce.PricingModule.Core.Model.Search;
 using VirtoCommerce.StoreModule.Core.Model;
 
 namespace VirtoCommerce.PricingModule.Test.MCP;
@@ -42,6 +43,9 @@ public class PricingSetupTestData
 
     // The contexts the evaluator was asked with, in order.
     public List<PriceEvaluationContext> EvaluationContexts { get; } = [];
+
+    // The criteria the price search was asked with, in order.
+    public List<PricesSearchCriteria> PriceSearches { get; } = [];
 
     public Store GetStore(string id)
     {

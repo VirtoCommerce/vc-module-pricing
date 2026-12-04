@@ -25,9 +25,9 @@ using static VirtoCommerce.PricingModule.Test.MCP.PricingSetupTestData;
 
 namespace VirtoCommerce.PricingModule.Test.MCP;
 
-// Pricing's setup parts over the test data: the search services page as the platform's do and return copies, the saves
-// and deletes write into the data and are logged, the evaluator prices the products from the data as the storefront does,
-// and the validator is REST's own.
+// Pricing's setup parts over the test data: the search services page as the platform's do and return copies, the price
+// searches are logged, the saves and deletes write into the data and are logged, the evaluator prices the products from
+// the data as the storefront does, and the validator is REST's own.
 public static class PricingSetupTestContext
 {
     // A section is read as Catalog's row reader reads it: the names the agent writes, an unknown field refused.
@@ -131,6 +131,7 @@ public static class PricingSetupTestContext
             .Setup(x => x.SearchAsync(It.IsAny<PricesSearchCriteria>(), It.IsAny<bool>()))
             .ReturnsAsync((PricesSearchCriteria criteria, bool clone) =>
             {
+                data.PriceSearches.Add(criteria);
                 var found = data.Prices
                     .Where(x => criteria.PriceListIds.IsNullOrEmpty() || criteria.PriceListIds.Contains(x.PricelistId))
                     .Where(x => criteria.ProductIds.IsNullOrEmpty() || criteria.ProductIds.Contains(x.ProductId))

@@ -18,8 +18,9 @@ namespace VirtoCommerce.PricingModule.Data.MCP;
 // and its dates cover the moment. The base one is the first assignment without conditions and with a priority of 0 or
 // more, in the evaluator's order (priority, then name, descending): its prices are what every customer of the store gets,
 // unless a list of a higher priority with conditions has its own price for some of them; a product it holds no price for
-// gets the price of the next list that reaches the store. The store's readiness rule names it, and a product's row puts
-// its prices into it when the product has no price of its own the storefront takes (PriceProductSetupPart).
+// gets the price of the next list that reaches the store. A product's row puts its prices into it when the product has no
+// price of its own the storefront takes (PriceProductSetupPart). The store's readiness rule counts the prices of the lists
+// that reach the store, with or without conditions (PricingStoreSetupPart).
 public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchService, IStoreSearchService storeSearchService)
 {
     // Every assignment that reaches the store in the currency at the moment, in the evaluator's order.
