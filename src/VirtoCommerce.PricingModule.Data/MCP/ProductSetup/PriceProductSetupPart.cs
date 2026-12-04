@@ -17,13 +17,8 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 
-// Pricing's part of a product as a store sells it, "price": per store currency, the product's prices in the price list the
-// storefront takes its price from now (GetEffectivePricelistIdsAsync), list and sale for quantity 1 and the prices from
-// larger quantities on; a product without a price of its own gets them in the price list every customer of the store gets
-// (StorePricelists). Its check mirrors how the storefront prices a product: X-Catalog evaluates the store's price lists for
-// the currency now (IPricingEvaluatorService), and the cart refuses a product without a list price above 0 or with a sale
-// price of 0. Pricing cannot call those modules, which depend on it, so each rule is a protected virtual method. Pricing
-// registers the part with AddProductSetupPart, with or without the MCP module.
+// The check mirrors how the storefront prices a product (IPricingEvaluatorService) and what the cart refuses. Pricing
+// cannot call those modules, which depend on it, so each rule is a protected virtual method.
 public partial class PriceProductSetupPart(
     StorePricelists storePricelists,
     IPricingEvaluatorService pricingEvaluator,
@@ -37,10 +32,10 @@ public partial class PriceProductSetupPart(
 {
     public const string PartName = "price";
 
-    // The prices one search page reads: the criteria's default of 20 would cost a page of queries per 20 prices.
+    // The criteria's default of 20 would cost a query for every 20 prices.
     private const int SearchPageSize = 1000;
 
-    // The longest name a price list and an assignment take: the columns PricelistEntity.Name and PricelistAssignmentEntity.Name.
+    // The length of the columns PricelistEntity.Name and PricelistAssignmentEntity.Name.
     private const int MaxNameLength = 128;
 
     public static class FindingIds
@@ -55,8 +50,7 @@ public partial class PriceProductSetupPart(
 
     public virtual string Title => "Price";
 
-    // Pricing's permissions cannot be limited, so they count only when granted globally. A row that creates a product
-    // changes prices like any other: pricing:update; a plan that creates a price list names pricing:create too.
+    // Create is pricing:update: a new product's prices change like any other. A new price list adds pricing:create.
     public virtual McpSetupPermissions Permissions
     {
         get
@@ -72,9 +66,7 @@ public partial class PriceProductSetupPart(
 
     public virtual Type SectionType => typeof(PriceProductSection);
 
-    // Each product's prices in the store, in the section's shape: per store currency, the prices without dates of the price
-    // list the storefront takes the product's price from (GetEffectivePricelistIdsAsync), which the entry names. A currency
-    // in which the product has no price of its own is left out. Sent back in a row, they change nothing.
+    // In the section's shape, naming the price list: sent back in a row, the states change nothing.
     public virtual async Task<IDictionary<string, object>> GetStatesAsync(ProductSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -125,8 +117,6 @@ public partial class PriceProductSetupPart(
         return result;
     }
 
-    // What keeps each product from being bought for its price, as the storefront prices it for a customer of no customer
-    // group: the price lists of the store and its catalog in each store currency, now.
     public virtual async Task<IList<McpFinding>> CheckAsync(ProductSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -167,7 +157,6 @@ public partial class PriceProductSetupPart(
         return findings;
     }
 
-    // No list price above 0 in the store's default currency: the storefront shows no price and the cart refuses it.
     protected virtual McpFinding CheckPrice(CatalogProduct product, string currency, Price price)
     {
         if (price?.List > 0)
@@ -186,7 +175,6 @@ public partial class PriceProductSetupPart(
         return finding;
     }
 
-    // A sale price of 0: the cart refuses a product whose price to pay is 0.
     protected virtual McpFinding CheckSale(CatalogProduct product, string currency, Price price)
     {
         if (price == null || price.List <= 0 || price.Sale != 0)
@@ -203,7 +191,6 @@ public partial class PriceProductSetupPart(
         return finding;
     }
 
-    // Store currencies other than the default one without a list price: customers who shop in them cannot buy it.
     protected virtual McpFinding CheckOtherCurrencies(CatalogProduct product, IList<string> currencies)
     {
         if (currencies.Count == 0)
@@ -220,8 +207,7 @@ public partial class PriceProductSetupPart(
         return finding;
     }
 
-    // The search index holds no price of a priced product in the default currency: the theme leaves it out of listings
-    // until the index updates. A product missing from the index is the product part's finding.
+    // A product missing from the index is the product part's finding, not this one.
     protected virtual McpFinding CheckIndex(ProductSetupContext context, CatalogProduct product, string currency, Price price)
     {
         if (!(price?.List > 0) || !IsIndexedWithoutPrice(context, product, currency))
@@ -238,16 +224,12 @@ public partial class PriceProductSetupPart(
         return finding;
     }
 
-    // Whether the product's document in the search index holds no price in the currency: false for a product the context has
-    // no index state of, or one not in the index.
     protected virtual bool IsIndexedWithoutPrice(ProductSetupContext context, CatalogProduct product, string currency)
     {
         return context.Index != null && context.Index.TryGetValue(product.Id, out var state) && state.IsIndexed && !state.PriceCurrencies.ContainsIgnoreCase(currency);
     }
 
-    // Each product's price for quantity 1 in the currency, as the storefront evaluates it for a customer of no customer
-    // group: from the store's and its catalog's price lists now, the one of the highest priority that holds a price, of
-    // lists of the same priority the cheaper price.
+    // As the storefront evaluates a product's price for a customer of no customer group.
     protected virtual async Task<IDictionary<string, Price>> EvaluateBasePricesAsync(Store store, string currency, IList<string> productIds, DateTime now)
     {
         var context = AbstractTypeFactory<PriceEvaluationContext>.TryCreateInstance();
@@ -265,10 +247,8 @@ public partial class PriceProductSetupPart(
             .ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
     }
 
-    // The price list the storefront takes each product's price from in the currency now: the list of its price for quantity
-    // 1 (EvaluateBasePricesAsync), by product id. Only a price of the product's own counts: the evaluator gives a variation
-    // without prices its main product's, without an id, and the main product's list is not the variation's. A product
-    // without a price of its own is left out.
+    // Only a price of the product's own counts: the evaluator gives a variation without prices its main product's
+    // price, without an id, and the main product's list is not the variation's.
     protected virtual async Task<IDictionary<string, string>> GetEffectivePricelistIdsAsync(Store store, string currency, IList<string> productIds, DateTime now)
     {
         var prices = await EvaluateBasePricesAsync(store, currency, productIds, now);
@@ -283,13 +263,11 @@ public partial class PriceProductSetupPart(
         return prices.TryGetValue(productId, out var price) && price.List > 0;
     }
 
-    // The store's default currency first, then its other currencies.
     protected virtual IList<string> GetStoreCurrencies(Store store)
     {
         return storePricelists.GetCurrencies(store);
     }
 
-    // The prices of the products in the price lists, without dates: dated prices are left as they are.
     protected virtual async Task<IList<Price>> GetUndatedPricesAsync(IList<string> pricelistIds, IList<string> productIds, bool clone)
     {
         if (pricelistIds.Count == 0 || productIds.Count == 0)
@@ -304,9 +282,8 @@ public partial class PriceProductSetupPart(
 
         var prices = await priceSearchService.SearchAllAsync(criteria, clone);
 
-        // PriceSearchService keeps a search's whole result in its cache and answers a repeated search with the same price
-        // objects, whatever clone asks. A plan changes the prices it gets, so with clone it gets copies: otherwise the dry run
-        // would leave its planned values in the cache, and the approved run would find nothing to change.
+        // PriceSearchService's cache answers a repeated search with the same objects, whatever clone asks. Without
+        // copies, the dry run would leave its planned values in the cache and the approved run find nothing to change.
         return prices.Where(x => x.StartDate == null && x.EndDate == null).Select(x => clone ? x.CloneTyped() : x).ToList();
     }
 

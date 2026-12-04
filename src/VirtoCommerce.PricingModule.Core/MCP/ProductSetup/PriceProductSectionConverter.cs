@@ -8,9 +8,8 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
 
-// A price section written as one object, or as a list of them for several currencies; written back the same way, one
-// entry as an object, so a product's price as get_product shows it and sent back is the same section. Each entry is read
-// as the type AbstractTypeFactory<PriceSectionEntry> creates, so a solution's own entry type gets its fields.
+// One entry is written back as an object, so a price as get_product shows it and sent back is the same section. Entries
+// are read as the type AbstractTypeFactory<PriceSectionEntry> creates, so a solution's own entry type gets its fields.
 public class PriceProductSectionConverter : JsonConverter<PriceProductSection>
 {
     public override PriceProductSection Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

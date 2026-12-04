@@ -13,12 +13,8 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.PricingModule.Data.MCP.StoreSetup;
 
-// Pricing's part of a store's setup, "pricing", a check only: in each store currency, whether a price list reaches the
-// store (StorePricelists), whether one that reaches it holds a price, and whether one without conditions, which every
-// customer gets, does. Without a price nobody can buy: critical in the default currency, a warning in another. Prices only
-// in lists with conditions, as in a store priced by customer group lists, are a warning in every currency: the customers
-// who meet the conditions can buy, so the store can open. Pricing registers it with AddStoreSetupPart, with or without the
-// MCP module; its findings show to users with pricing:read granted globally.
+// Prices only in lists with conditions, as in a store priced by customer group lists, are a warning in every currency:
+// the customers who meet the conditions can buy, so the store can open.
 public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearchService priceSearchService, IStoreSetupFindings setupFindings)
     : IStoreSetupCheck
 {
@@ -47,7 +43,6 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         }
     }
 
-    // Each store currency, or the one the readiness report is asked for, with at most one finding (CheckCurrencyAsync).
     public virtual async Task<IList<McpFinding>> CheckAsync(StoreSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -80,11 +75,8 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         return currencies.Where(x => x.EqualsIgnoreCase(context.Currency)).ToList();
     }
 
-    // The first rule the currency fails gives its finding: a price list reaches the store with a priority of 0 or more, with
-    // or without conditions; one that reaches it holds a price, else nobody can buy; one without conditions does, else only
-    // the customers who meet a list's conditions can. The storefront takes a product's price from the list of the highest
-    // priority that holds one (DefaultPricingPriorityFilterPolicy), so an empty price list is no finding while another one
-    // holds prices.
+    // An empty price list is no finding while another one holds prices: the storefront takes a product's price from the
+    // list of the highest priority that holds one (DefaultPricingPriorityFilterPolicy).
     protected virtual async Task<McpFinding> CheckCurrencyAsync(Store store, string currency, DateTime now)
     {
         var severity = currency.EqualsIgnoreCase(store.DefaultCurrency) ? McpFindingSeverities.Critical : McpFindingSeverities.Warning;
@@ -105,9 +97,7 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         return storePricelists.HasConditions(priced) ? CreateConditionsOnlyFinding(store, assignments, currency) : null;
     }
 
-    // The first assignment whose price list holds a price, those without conditions first, each group in the evaluator's
-    // order, so a store whose customers all get prices counts no list with conditions; null when no list holds one. Each
-    // list is counted once, and the counting stops at the first list with prices.
+    // Lists without conditions first, so a store whose customers all get prices counts no list with conditions.
     protected virtual async Task<PricelistAssignment> GetPricedAssignmentAsync(IList<PricelistAssignment> assignments)
     {
         var candidates = assignments
@@ -147,7 +137,6 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         return finding;
     }
 
-    // No price list that reaches the store holds a price, so nobody can buy; the list is named when it is the only one.
     protected virtual McpFinding CreateEmptyFinding(Store store, IList<PricelistAssignment> assignments, string currency, string severity)
     {
         var finding = CreateFinding(store, FindingIds.PriceListEmpty, currency, severity);
@@ -171,8 +160,6 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         return finding;
     }
 
-    // Prices only in price lists with conditions, whether no list without conditions reaches the store or the ones that do
-    // are empty: a warning in every currency, as the customers who meet the conditions can buy.
     protected virtual McpFinding CreateConditionsOnlyFinding(Store store, IList<PricelistAssignment> assignments, string currency)
     {
         var finding = CreateFinding(store, FindingIds.ConditionsOnly, currency, McpFindingSeverities.Warning);
@@ -196,8 +183,7 @@ public class PricingStoreSetupPart(StorePricelists storePricelists, IPriceSearch
         return finding;
     }
 
-    // A finding of the part in a currency in which customers see no prices, all of them unless the finding's why says which
-    // (CreateConditionsOnlyFinding); fixed in Pricing, not on the store's screen.
+    // Fixed in Pricing, not on the store's screen.
     protected virtual McpFinding CreateFinding(Store store, string id, string currency, string severity)
     {
         var finding = setupFindings.ForStore(store, PartName, id, severity);

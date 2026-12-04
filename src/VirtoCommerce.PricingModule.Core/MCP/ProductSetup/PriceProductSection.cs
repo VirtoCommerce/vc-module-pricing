@@ -4,9 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace VirtoCommerce.PricingModule.Core.MCP.ProductSetup;
 
-// Pricing's section of a product row, "price": the product's prices in the store, one entry per currency. A row writes
-// one entry as an object and several as a list:
-// { "list": 24.00, "sale": 21.00, "tiers": [ { "quantity": 25, "list": 19.00 }, { "quantity": 100, "list": 17.50 } ] }.
 // The description is the shape the agent is told when it writes the section wrong.
 [JsonConverter(typeof(PriceProductSectionConverter))]
 [Description("The product's prices in the store, in its default currency: { \"list\": 24.00, \"sale\": 21.00, \"tiers\": [ { \"quantity\": 25, " +

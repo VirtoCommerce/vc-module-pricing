@@ -13,16 +13,10 @@ using PricingPermissions = VirtoCommerce.PricingModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
 
-// The price section of product rows, planned and applied. Each currency's prices go into the price list the row names,
-// which must reach the store in that currency; without one, into the price list the storefront takes the product's price
-// from now; for a product without one (a new product, or one without a price of its own), into the price list every
-// customer of the store gets, or a new one assigned to the store only. In it, a price is the product's price for a
-// quantity without dates: list and sale are the price for quantity 1, and tiers the complete list of prices from larger
-// quantities on. Prices are matched by quantity and updated in place, so a row sent again changes nothing and no quantity
-// gets a second price. Dated prices are left as they are.
+// Prices are matched by quantity and updated in place, so a row sent again changes nothing and no quantity gets a
+// second price. Dated prices are left as they are.
 public partial class PriceProductSetupPart
 {
-    // One plan per row, without side effects; an error refuses its row only.
     public virtual async Task<IList<McpSetupPartPlan>> PlanAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -41,7 +35,6 @@ public partial class PriceProductSetupPart
 
             var rowEntries = ReadEntries(context.Store, section, plans[i]);
 
-            // A section refused for its currencies refuses the row: nothing of it is planned.
             if (plans[i].Errors.Count > 0)
             {
                 continue;
@@ -55,7 +48,7 @@ public partial class PriceProductSetupPart
 
         var entries = await GetTargetsAsync(context.Store, rows, read, now);
 
-        // The current prices of every existing product in every existing price list of the call, in one search.
+        // The current prices of the whole call, in one search.
         var pricelistIds = entries.Where(x => x.Target.Error == null && !x.Target.IsNew).Select(x => x.Target.Pricelist.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var productIds = entries.Where(x => !rows[x.Row].IsNewProduct).Select(x => rows[x.Row].Product.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var prices = await GetUndatedPricesAsync(pricelistIds, productIds, clone: true);
@@ -68,8 +61,7 @@ public partial class PriceProductSetupPart
         return [.. plans];
     }
 
-    // Saves the plans: a new price list and its assignment once, then the prices, then removes the prices the rows took
-    // away. The rows were planned on the data of the moment, right before (ProductSetupService).
+    // The rows were planned on the data of the moment, right before (ProductSetupService).
     public virtual async Task ApplyAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -101,8 +93,6 @@ public partial class PriceProductSetupPart
         }
     }
 
-    // The section's entries with their currencies, as the store spells them: the default one when an entry names none,
-    // a currency the store sells in, one entry per currency.
     protected virtual IList<(PriceSectionEntry Entry, string Currency)> ReadEntries(Store store, PriceProductSection section, PricePartPlan plan)
     {
         var result = new List<(PriceSectionEntry Entry, string Currency)>();
@@ -139,9 +129,6 @@ public partial class PriceProductSetupPart
         return result;
     }
 
-    // Each entry's target: the price list the entry names; else the one the storefront takes the product's price from in the
-    // currency now (GetEffectivePricelistIdsAsync, one evaluation per currency for the call's existing products), resolved as
-    // a named one; else, for a new product or one without a price of its own, the base one or a new one (ResolveTargetAsync).
     protected virtual async Task<IList<(int Row, PriceSectionEntry Entry, string Currency, PriceTarget Target)>> GetTargetsAsync(Store store,
         IList<ProductSetupRow> rows, IList<(int Row, PriceSectionEntry Entry, string Currency)> entries, DateTime now)
     {
@@ -170,7 +157,6 @@ public partial class PriceProductSetupPart
         return result;
     }
 
-    // The target of a currency and a price list, named or the storefront's, resolved once per call.
     protected virtual async Task<PriceTarget> GetTargetAsync(Store store, string currency, string pricelistId, DateTime now, IDictionary<string, PriceTarget> targets)
     {
         var id = pricelistId.WhiteSpaceToNull()?.Trim();
@@ -185,9 +171,6 @@ public partial class PriceProductSetupPart
         return target;
     }
 
-    // The price list a currency's prices go into: the one given (GetTargetsAsync), which must reach the store in that currency
-    // with a priority the storefront takes prices from; with none given, the base one every customer of the store gets, else
-    // a new one assigned to the store.
     protected virtual async Task<PriceTarget> ResolveTargetAsync(Store store, string currency, string pricelistId, DateTime now)
     {
         var target = AbstractTypeFactory<PriceTarget>.TryCreateInstance();
@@ -227,9 +210,7 @@ public partial class PriceProductSetupPart
         return target;
     }
 
-    // The price lists of a higher priority that reach the store in the currency: the storefront takes a product's price from
-    // the list of the highest priority that holds one (DefaultPricingPriorityFilterPolicy), for every customer when the list
-    // has no conditions, for the customers who meet them when it has.
+    // As DefaultPricingPriorityFilterPolicy: the storefront takes the price of the highest priority list holding one.
     protected virtual IList<string> GetHigherPriorityWarnings(PriceTarget target, IList<PricelistAssignment> assignments)
     {
         var warnings = new List<string>();
@@ -256,9 +237,6 @@ public partial class PriceProductSetupPart
         return warnings;
     }
 
-    // No price list without conditions reaches the store in the currency: a new one named by the store and the currency,
-    // assigned to the store only, without conditions and with priority 1, so the other stores of its catalog are not
-    // affected. It is created with the call's first prices.
     protected virtual void PlanNewPricelist(Store store, PriceTarget target)
     {
         var storeName = store.Name ?? store.Id;
@@ -281,7 +259,6 @@ public partial class PriceProductSetupPart
             "its catalog are not affected.");
     }
 
-    // "Store X EUR": the store's name and the currency, the store's name shortened so the whole name fits (MaxNameLength).
     protected virtual string GetNewPricelistName(Store store, string currency)
     {
         var storeName = store.Name ?? store.Id;
@@ -292,8 +269,6 @@ public partial class PriceProductSetupPart
             : storeName[..(MaxNameLength - suffix.Length)].TrimEnd() + suffix;
     }
 
-    // "Prices in USD go into the price list 'BoltsUSD', assigned to the store's catalog: it reaches this store and 1 other
-    // store." Every store a price list reaches counts: a price saved in it reaches them all.
     protected virtual async Task<string> GetReachWarningAsync(Store store, PriceTarget target)
     {
         var assignedTo = target.Assignment.StoreId.EqualsIgnoreCase(store.Id) ? "assigned to the store" : "assigned to the store's catalog";
@@ -308,8 +283,6 @@ public partial class PriceProductSetupPart
         return $"Prices in {target.Currency} go into the price list '{target.Pricelist.Name}', {assignedTo}: {reach}.";
     }
 
-    // One entry of a row in its target price list: the price for quantity 1, then the tiers; an entry that changes prices
-    // without an error takes what follows from that (CompleteEntryPlan).
     protected virtual void PlanEntry(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> allPrices)
     {
         if (target.Error != null)
@@ -337,7 +310,6 @@ public partial class PriceProductSetupPart
         CompleteEntryPlan(row, plan, currency, target, prices);
     }
 
-    // The product's current prices in the target price list, of the call's prices: none for a new product or a new price list.
     protected virtual IList<Price> GetCurrentPrices(ProductSetupRow row, PriceTarget target, IList<Price> allPrices)
     {
         return row.IsNewProduct || target.IsNew
@@ -345,8 +317,6 @@ public partial class PriceProductSetupPart
             : allPrices.Where(x => x.ProductId.EqualsIgnoreCase(row.Product.Id) && x.PricelistId.EqualsIgnoreCase(target.Pricelist.Id)).ToList();
     }
 
-    // What follows from an entry that changes prices: the warning of quantity prices left without a price for quantity 1, the
-    // permissions, the new price list with its assignment, and how far the prices reach.
     protected virtual void CompleteEntryPlan(ProductSetupRow row, PricePartPlan plan, string currency, PriceTarget target, IList<Price> prices)
     {
         if (HasTierPrices(plan, prices, row.Product.Id, target.Pricelist.Id) && !HasBasePrice(plan, prices, row.Product.Id, target.Pricelist.Id))
@@ -367,8 +337,6 @@ public partial class PriceProductSetupPart
         plan.Warnings.AddDistinct([.. target.Warnings]);
     }
 
-    // List and sale, the price for quantity 1: a field left out keeps its value, sale null removes the sale price, and list
-    // null removes the price.
     protected virtual void PlanBasePrice(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> prices)
     {
         if (!entry.HasList && !entry.HasSale)
@@ -400,7 +368,6 @@ public partial class PriceProductSetupPart
         PlanBasePriceChange(row, plan, entry, currency, target, current);
     }
 
-    // list null: the current price for quantity 1 is removed, and the entry takes no sale price.
     protected virtual void PlanBasePriceRemoval(PricePartPlan plan, PriceSectionEntry entry, string currency, Price current)
     {
         if (entry.Sale != null)
@@ -415,7 +382,6 @@ public partial class PriceProductSetupPart
         }
     }
 
-    // The entry's list and sale on the current price for quantity 1, or on a new one: saved when valid and changed.
     protected virtual void PlanBasePriceChange(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, Price current)
     {
         var price = current ?? CreatePrice(row, target, 1);
@@ -441,8 +407,7 @@ public partial class PriceProductSetupPart
         plan.AddChange($"price.{currency}.sale", sale, price.Sale);
     }
 
-    // The tiers: the complete list of prices from larger quantities on, one price per quantity, matched to the current ones by
-    // quantity; a current quantity the tiers leave out loses its price, and a quantity they keep loses its other prices.
+    // A current quantity the tiers leave out loses its price, and a quantity they keep loses its other prices.
     protected virtual void PlanTiers(ProductSetupRow row, PricePartPlan plan, PriceSectionEntry entry, string currency, PriceTarget target, IList<Price> prices)
     {
         var tiers = entry.Tiers;
@@ -491,14 +456,12 @@ public partial class PriceProductSetupPart
         plan.AddChange($"price.{currency}.tiers", before, FormatTiers(planned));
     }
 
-    // Whether the product keeps or gets a price for quantity 1 in the price list after the plan.
     protected virtual bool HasBasePrice(PricePartPlan plan, IList<Price> prices, string productId, string pricelistId)
     {
         return plan.SavedPrices.Any(x => x.MinQuantity <= 1 && x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(pricelistId)) ||
             prices.Any(x => x.MinQuantity <= 1 && !plan.DeletedPrices.Any(d => ReferenceEquals(d, x)));
     }
 
-    // Whether the product keeps or gets a price for a quantity above 1 in the price list after the plan.
     protected virtual bool HasTierPrices(PricePartPlan plan, IList<Price> prices, string productId, string pricelistId)
     {
         return plan.SavedPrices.Any(x => x.MinQuantity > 1 && x.ProductId.EqualsIgnoreCase(productId) && x.PricelistId.EqualsIgnoreCase(pricelistId)) ||
@@ -531,7 +494,6 @@ public partial class PriceProductSetupPart
         return false;
     }
 
-    // "25: 19.00, 100: 17.50 (sale 16.00)", or null for none.
     protected virtual string FormatTiers(IEnumerable<Price> prices)
     {
         var text = string.Join(", ", prices

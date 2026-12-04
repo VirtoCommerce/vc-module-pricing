@@ -107,8 +107,7 @@ namespace VirtoCommerce.PricingModule.Web
             serviceCollection.AddTransient<AbstractValidator<Price>, PriceValidator>();
             serviceCollection.AddTransient<AbstractValidator<ProductPrice>, ProductPriceValidator>();
 
-            // A product's price as a store sells it, and the store's price lists, for the setup that Catalog's product tools and
-            // Store's setup run: registered with or without the MCP module.
+            // Registered with or without the MCP module, for Catalog's product tools and Store's setup.
             serviceCollection.AddTransient<StorePricelists>();
             serviceCollection.AddProductSetupPart<PriceProductSetupPart>();
             serviceCollection.AddStoreSetupPart<PricingStoreSetupPart>();

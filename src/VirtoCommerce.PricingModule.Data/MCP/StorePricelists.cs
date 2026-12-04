@@ -13,17 +13,10 @@ using VirtoCommerce.StoreModule.Core.Services;
 
 namespace VirtoCommerce.PricingModule.Data.MCP;
 
-// The price lists of a store in a currency, as the storefront chooses them (PricingEvaluatorService): an assignment counts
-// when it names the store or the store's catalog (a virtual store: the virtual catalog), its price list is in the currency
-// and its dates cover the moment. The base one is the first assignment without conditions and with a priority of 0 or
-// more, in the evaluator's order (priority, then name, descending): its prices are what every customer of the store gets,
-// unless a list of a higher priority with conditions has its own price for some of them; a product it holds no price for
-// gets the price of the next list that reaches the store. A product's row puts its prices into it when the product has no
-// price of its own the storefront takes (PriceProductSetupPart). The store's readiness rule counts the prices of the lists
-// that reach the store, with or without conditions (PricingStoreSetupPart).
+// Mirrors how PricingEvaluatorService chooses a store's price lists: assigned to the store or its catalog, in the
+// currency, with dates that cover the moment, in its order (priority, then name, descending).
 public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchService, IStoreSearchService storeSearchService)
 {
-    // Every assignment that reaches the store in the currency at the moment, in the evaluator's order.
     public virtual async Task<IList<PricelistAssignment>> GetAssignmentsAsync(Store store, string currency, DateTime now)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -44,8 +37,7 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
             .ToList();
     }
 
-    // The first assignment without conditions and with a priority of 0 or more, of assignments in the evaluator's order; null
-    // when none reaches the store in the currency.
+    // assignments: in the evaluator's order, as GetAssignmentsAsync returns them.
     public virtual PricelistAssignment GetBaseAssignment(IEnumerable<PricelistAssignment> assignments)
     {
         return assignments.FirstOrDefault(x => HasAcceptablePriority(x) && !HasConditions(x));
@@ -63,8 +55,7 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
         return HasConditions(assignment?.DynamicExpression);
     }
 
-    // How many stores an assignment of the price list reaches: the stores it is assigned to, and the stores whose catalog it
-    // is assigned to. Every store counts, whoever reads the answer: the price reaches them all.
+    // Every store counts, whoever reads the answer: the price reaches them all.
     public virtual async Task<int> CountStoresAsync(string pricelistId)
     {
         var criteria = AbstractTypeFactory<PricelistAssignmentsSearchCriteria>.TryCreateInstance();
@@ -82,7 +73,6 @@ public class StorePricelists(IPricelistAssignmentSearchService assignmentSearchS
         return storeIds.Count;
     }
 
-    // The store's currencies, the default one first, each once.
     public virtual IList<string> GetCurrencies(Store store)
     {
         return new[] { store.DefaultCurrency }
