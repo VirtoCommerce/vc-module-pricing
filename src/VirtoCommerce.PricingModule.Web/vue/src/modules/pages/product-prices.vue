@@ -143,9 +143,8 @@ const { loading: saving, action: save } = useAsync(async () => {
   if (!prices.value.length) {
     // PUT only replaces prices of the price lists it carries: an emptied list is deleted explicitly
     await c.deleteProductPrices(options.value!.pricelistId, [param.value!]);
-    form.setBaseline();
     callParent("reload");
-    await closeSelf();
+    await closeSelf({ force: true });
     return;
   }
   await c.updateProductPrices(param.value!, { productId: param.value, prices: prices.value });
