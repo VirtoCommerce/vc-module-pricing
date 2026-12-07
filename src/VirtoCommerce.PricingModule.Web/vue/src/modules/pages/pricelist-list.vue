@@ -144,12 +144,12 @@ const bladeToolbar = ref<IBladeToolbar[]>([
     permissions: "pricing:delete",
     disabled: computed(() => !selection.value.length),
     async clickHandler() {
-      if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_PRICELISTS", { count: selection.value.length })))) return;
-      await closeChildren();
-      if (activeItemId.value) return; // the open record kept its unsaved edits: nothing deleted
-      await (await client()).deletePricelists(selection.value.map((x) => x.id!));
-      selection.value = [];
-      await load();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("PRICING.ALERTS.DELETE_PRICELISTS", { count: selection.value.length })))) return;
+        await (await client()).deletePricelists(selection.value.map((x) => x.id!));
+        selection.value = [];
+        await load();
+      });
     },
   },
   {
