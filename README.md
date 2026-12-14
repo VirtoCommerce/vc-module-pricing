@@ -49,6 +49,20 @@ The Pricelist assignment has the following key characteristics:
 * The system allows assigning one **Pricelists** to several different **Catalogs**. The **Pricelists** is integrated into the **Catalog**.
 * The system allows specify the **Pricelists** priority and therefore display on **Storefront** the **Pricelists** with higher priority.
 
+## AI agents (MCP)
+
+Pricing plugs its parts into the setups of the MCP toolsets of the Store and Catalog modules: `pricing` into a store's setup and `price` into a product's. They need no MCP module: the parts serve the stores' and products' setups either way.
+
+### The catalog manager's role
+
+With the [MCP module](https://github.com/VirtoCommerce/vc-module-mcp) installed, Pricing adds these permissions to the Catalog module's catalog manager role (`PricingRolePermissions`), which the MCP module's **Agent setup** screen creates:
+
+```json
+["pricing:access", "pricing:create"]
+```
+
+`pricing:access` opens the Pricing screens the agent's answers link to, and `pricing:create` lets the `price` part add a price list when none reaches the store. The `price` part adds `pricing:read` and `pricing:update` to the same role itself, and the `pricing` part adds `pricing:read` to the Store module's store administrator role. Pricing's permissions count only when granted globally.
+
 ## Documentation
 
 * [Pricing module user documentation](https://docs.virtocommerce.org/platform/user-guide/pricing/overview/)
