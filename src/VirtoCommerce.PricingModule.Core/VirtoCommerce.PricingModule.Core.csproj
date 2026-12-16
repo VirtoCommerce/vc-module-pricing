@@ -15,9 +15,9 @@
   </PropertyGroup>
   <ItemGroup>
     
-    <PackageReference Include="VirtoCommerce.CatalogModule.Core" Version="3.1058.0" />
+    <PackageReference Include="VirtoCommerce.CatalogModule.Core" Version="3.1060.0-alpha.2614-vcst-7068-agent-setup" />
     <PackageReference Include="VirtoCommerce.CoreModule.Core" Version="3.1012.0" />
-    <PackageReference Include="VirtoCommerce.Platform.Core" Version="3.1111.0" />
+    <PackageReference Include="VirtoCommerce.Platform.Core" Version="3.1114.0" />
     <PackageReference Include="VirtoCommerce.SearchModule.Core" Version="3.1010.0" />
   </ItemGroup>
 </Project>
