@@ -1,14 +1,11 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using VirtoCommerce.CatalogModule.Core.MCP;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.MCP.Core.Roles;
+using VirtoCommerce.MCP.Testing;
 using VirtoCommerce.Platform.Core.Modularity;
 using VirtoCommerce.PricingModule.Data.MCP;
 using VirtoCommerce.PricingModule.Data.MCP.ProductSetup;
@@ -75,36 +72,9 @@ public class PricingModuleRegistrationTests
     public void TheReadme_ListsThePermissionsPricingAdds()
     {
         // Arrange
-        const string heading = "### The catalog manager's role";
-        var added = PricingRolePermissions.ForCatalogManager().Select(x => x.Name).ToList();
+        var added = PricingRolePermissions.ForCatalogManager().Select(x => x.Name);
 
-        // Act
-        var written = ReadReadmeJsonBlock(heading);
-
-        // Assert
-        var notAdded = written.Except(added, StringComparer.OrdinalIgnoreCase).ToList();
-        var notWritten = added.Except(written, StringComparer.OrdinalIgnoreCase).ToList();
-        Assert.True(notAdded.Count == 0 && notWritten.Count == 0,
-            $"README.md, '{heading}': lists [{string.Join(", ", notAdded)}] that Pricing does not add, and lacks [{string.Join(", ", notWritten)}] that it adds.");
-    }
-
-    // The json block that follows the heading in the repository's README.md.
-    private static List<string> ReadReadmeJsonBlock(string heading)
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "VirtoCommerce.PricingModule.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.NotNull(directory);
-        var lines = File.ReadAllLines(Path.Combine(directory.FullName, "README.md"));
-        var start = Array.FindIndex(lines, x => x.Trim() == heading);
-        Assert.True(start >= 0, $"README.md has no '{heading}'.");
-        var open = Array.FindIndex(lines, start + 1, x => x.Trim() == "```json");
-        var close = open < 0 ? -1 : Array.FindIndex(lines, open + 1, x => x.Trim() == "```");
-        Assert.True(open > start && close > open, $"README.md has no json block after '{heading}'.");
-
-        return JsonSerializer.Deserialize<List<string>>(string.Join(Environment.NewLine, lines[(open + 1)..close]));
+        // Act & Assert
+        McpReadme.Find().VerifyPermissions("### The catalog manager's role", added);
     }
 }
