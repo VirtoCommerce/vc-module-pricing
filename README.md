@@ -61,7 +61,7 @@ With the [MCP module](https://github.com/VirtoCommerce/vc-module-mcp) installed,
 ["pricing:access", "pricing:create"]
 ```
 
-`pricing:access` opens the Pricing screens the agent's answers link to, and `pricing:create` lets the `price` part add a price list when none reaches the store. The `price` part adds `pricing:read` and `pricing:update` to the same role itself, and the `pricing` part adds `pricing:read` to the Store module's store administrator role. Pricing's permissions count only when granted globally.
+`pricing:access` opens the Pricing screens in the back office, and `pricing:create` lets the `price` part add a price list when none reaches the store. The `price` part adds `pricing:read` and `pricing:update` to the same role itself, and the `pricing` part adds `pricing:read` to the Store module's store administrator role. Pricing's permissions count only when granted globally.
 
 ## Documentation
 

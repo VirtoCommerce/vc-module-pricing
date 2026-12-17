@@ -11,7 +11,7 @@ public static class PricingRolePermissions
     {
         return
         [
-            new McpRolePermission { Name = PricingPermissions.Access, Reason = "The Pricing screens that the agent's answers link to." },
+            new McpRolePermission { Name = PricingPermissions.Access, Reason = "Opens the Pricing screens in the back office." },
             new McpRolePermission { Name = PricingPermissions.Create, Reason = "A price list, which the price part adds when no price list reaches the store." },
         ];
     }

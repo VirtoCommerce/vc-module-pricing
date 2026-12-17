@@ -29,6 +29,19 @@ public class PriceProductSetupPartTests
     private const string Clearance = "clearance";
     private const string Dealer = "dealer";
 
+    // The permissions Catalog gives the catalog manager's role for the part: Pricing's own, and a new product's prices need
+    // update, as they change like any other; pricing:create the part asks for only when its plan adds a price list.
+    [Fact]
+    public void Permissions_ArePricingsOwn_AndCreateNeedsUpdate()
+    {
+        // Act
+        var permissions = CreatePart(new PricingSetupTestData()).Permissions;
+
+        // Assert
+        Assert.Equal(("pricing:read", "pricing:update", "pricing:update", (string)null),
+            (permissions.Read, permissions.Update, permissions.Create, permissions.ScopeType));
+    }
+
     // The shape Catalog's row reader repeats when a row's price cannot be read.
     [Fact]
     public void SectionType_DescribesTheSectionsShape()

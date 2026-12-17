@@ -16,6 +16,19 @@ namespace VirtoCommerce.PricingModule.Test.MCP;
 [Trait("Category", "Unit")]
 public class PricingStoreSetupPartTests
 {
+    // The permission Store gives the store administrator's role for the part: its findings show to readers of the price
+    // lists, it changes nothing, and Pricing's permissions cannot be limited to stores.
+    [Fact]
+    public void Permissions_ShowToReadersOfThePriceLists()
+    {
+        // Act
+        var permissions = CreateStorePart(new PricingSetupTestData()).Permissions;
+
+        // Assert
+        Assert.Equal(("pricing:read", (string)null, (string)null, (string)null),
+            (permissions.Read, permissions.Update, permissions.Create, permissions.ScopeType));
+    }
+
     [Fact]
     public async Task CheckAsync_InEachCurrency_FindsNoPriceList_OrAnEmptyOne()
     {
