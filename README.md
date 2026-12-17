@@ -55,7 +55,7 @@ Pricing plugs its parts into the setups of the MCP toolsets of the Store and Cat
 
 ### The catalog manager's role
 
-With the [MCP module](https://github.com/VirtoCommerce/vc-module-mcp) installed, Pricing adds these permissions to the Catalog module's catalog manager role (`PricingRolePermissions`), which the MCP module's **Agent setup** screen creates:
+With the [MCP module](https://github.com/VirtoCommerce/vc-module-mcp) installed, Pricing adds these permissions to the Catalog module's **Catalog manager (AI agents)** role (`PricingRolePermissions`), which the MCP module's **Agent setup** screen creates:
 
 ```json
 ["pricing:access", "pricing:create"]
