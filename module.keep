@@ -1,2 +1,6 @@
+Microsoft.Extensions.AI.Abstractions.dll
+ModelContextProtocol.Core.dll
+ModelContextProtocol.dll
 VirtoCommerce.ExportModule.Core.dll
 VirtoCommerce.ExportModule.Data.dll
+VirtoCommerce.MCP.Core.dll

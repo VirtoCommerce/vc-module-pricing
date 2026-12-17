@@ -8,6 +8,8 @@ namespace VirtoCommerce.PricingModule.Core
     [ExcludeFromCodeCoverage]
     public static class ModuleConstants
     {
+        public const string ModuleId = "VirtoCommerce.Pricing";
+
         public static class Security
         {
             public static class Permissions

@@ -11,10 +11,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.Core.Events;
 using VirtoCommerce.CatalogModule.Core.Extensions;
+using VirtoCommerce.CatalogModule.Core.MCP;
 using VirtoCommerce.CoreModule.Core.Conditions;
 using VirtoCommerce.ExportModule.Core.Services;
 using VirtoCommerce.ExportModule.Data.Extensions;
 using VirtoCommerce.ExportModule.Data.Services;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Events;
 using VirtoCommerce.Platform.Core.ExportImport;
@@ -60,6 +62,7 @@ namespace VirtoCommerce.PricingModule.Web
         public IModuleService ModuleService { get; set; }
 
         private const string GenericExportModuleId = "VirtoCommerce.Export";
+        private const string McpModuleId = "VirtoCommerce.MCP";
 
         public void Initialize(IServiceCollection serviceCollection)
         {
@@ -111,6 +114,13 @@ namespace VirtoCommerce.PricingModule.Web
             serviceCollection.AddTransient<StorePricelists>();
             serviceCollection.AddProductSetupPart<PriceProductSetupPart>();
             serviceCollection.AddStoreSetupPart<PricingStoreSetupPart>();
+
+            if (ModuleService.IsInstalled(McpModuleId))
+            {
+                // Pricing's permissions in Catalog's catalog manager role, for the MCP module's Agent setup.
+                serviceCollection.AddMcpRolePermissions(CatalogManagerRole.Id, ModuleConstants.ModuleId, PricingRolePermissions.ForCatalogManager());
+            }
+
             serviceCollection.AddTransient<IMergedPriceSearchService, MergedPriceSearchService>();
             serviceCollection.AddTransient<ModuleConfigurator>();
             serviceCollection.AddTransient<IPricingExportPagedDataSourceFactory, PricingExportPagedDataSourceFactory>();
