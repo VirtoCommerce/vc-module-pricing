@@ -3,7 +3,7 @@
     <id>VirtoCommerce.PricingModule2</id>
     <version>4.0.0</version>
     <version-tag>demo</version-tag>
-    <platformVersion>3.0.0</platformVersion>
+    <platformVersion>3.1113.0</platformVersion>
     <dependencies>
         <!-- Correct dependency version -->
         <dependency id="VirtoCommerce.Pricing" version="3.821.0" />
